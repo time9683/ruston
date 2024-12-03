@@ -9,8 +9,12 @@ mod table;
 mod tree_display;
 mod visitor;
 mod generator;
+mod vm;
+mod bytecode;
 use std::time::SystemTime;
 
+
+use bytecode::Bytecode;
 use lexer::{Lexer,Token};
 use dialoguer::{theme::ColorfulTheme,Select};
 use sintax::{DataType, Sintax, Statement};
@@ -43,11 +47,15 @@ fn main() {
     if args.len() == 2{
         let mut parser = Sintax::new(lexer.clone());
         parser.parse();
-        // display_tree(&parser.program);
-        // println!("{:#?}", parser.table);
-        let mut generator = PythonGenerator::new(parser.program, parser.table);
+        let mut generator = Bytecode::new(parser.program);
         let code = generator.generate();
-        println!("{}", code);
+        
+        // write the code to a file
+        let  output = std::fs::File::create("output");
+        std::io::Write::write_all(&mut output.unwrap(), code.as_bytes()).unwrap();   
+        // let mut generator = PythonGenerator::new(parser.program, parser.table);
+        // let code = generator.generate();
+        // println!("{}", code);
         return
     }
 
@@ -63,7 +71,7 @@ fn main() {
 
 
 
-    let options = &["Lexical Analysis", "Syntax Analysis", "Semantic Analysis"];
+    let options = &["Lexical Analysis", "Syntax Analysis", "Semantic Analysis","Virtual Machine"];
     let selection = Select::with_theme(&ColorfulTheme::default())
         .with_prompt("Select the analysis you want to perform")
         .items(&options[..])
@@ -105,7 +113,15 @@ fn main() {
                     println!("{:<20} | {:<20} | {:<20}", symbol.0, format!("{:?}", symbol.1.use_type), symbol.1.kind);
                 }
             }
+        },
+        3 => {
+            let mut vm = vm::VM::new();
+            vm.read_bytecode_file("./output");
+            vm.run();
         }
+
+
+
         _ => {
             println!("Invalid selection");
         }
