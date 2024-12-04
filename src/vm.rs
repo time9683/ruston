@@ -25,7 +25,10 @@ enum Instruction {
     NOT,
     DefFn(String),
     RET,
-    FnEnd
+    FnEnd,
+    AddConst(i64),
+    SubConst(i64),
+    LeConst(i64),
 }
 
 #[derive(Clone, Debug)]
@@ -145,28 +148,34 @@ impl std::fmt::Display for Value {
 
 pub struct VM {
     stack: Vec<Value>,
-    stack_call: Vec<usize>,
-    stack_frame: Vec<HashMap<String, Value>>,
+    stack_call: [usize; 256],
+    stack_frame: [HashMap<String, Value>; 256],
+    // stack_frame: Vec<HashMap<String, Value>>,
     instructions: Vec<Instruction>,
-    global_variables: HashMap<String, Value>,
     fn_table: HashMap<String,usize>,
     index: usize,
+    pointer_call: usize,
+    pointer_frame: usize,
 }
 
 impl VM {
     pub fn new() -> VM {
 
-        let mut stack_frame: Vec<HashMap<String, Value>>   = Vec::new();
-        stack_frame.push(HashMap::new());
+        // let mut stack_frame: Vec<HashMap<String, Value>>   = Vec::with_capacity(256);
+        // stack_frame.push(HashMap::with_capacity(2));
+
+        let stack_frame: [HashMap<String, Value>; 256] = core::array::from_fn(|_| HashMap::with_capacity(2));
 
         VM {
             stack: Vec::with_capacity(1024),
-            stack_call: Vec::with_capacity(256),
+            stack_call: [0; 256],
             stack_frame: stack_frame,
             instructions: Vec::with_capacity(4096),
-            global_variables: HashMap::with_capacity(256),
             index: 0,
             fn_table: HashMap::with_capacity(256),
+            pointer_call: 0,
+            pointer_frame: 0,
+            
         }
     }
 
@@ -202,6 +211,14 @@ impl VM {
                     self.instructions.push(Instruction::Jump(value));
                 }
                 "AND" => self.instructions.push(Instruction::AND),
+                "ADD_CONST" => {
+                    let value = parts[1].parse::<i64>().unwrap();
+                    self.instructions.push(Instruction::AddConst(value));
+                }
+                "SUB_CONST" => {
+                    let value = parts[1].parse::<i64>().unwrap();
+                    self.instructions.push(Instruction::SubConst(value));
+                }
                 "OR" => self.instructions.push(Instruction::OR),
                 "LT" => self.instructions.push(Instruction::LT),
                 "LE" => self.instructions.push(Instruction::LE),
@@ -209,6 +226,10 @@ impl VM {
                 "EQ" => self.instructions.push(Instruction::EQ),
                 "NEG" => self.instructions.push(Instruction::NEG),
                 "NOT" => self.instructions.push(Instruction::NOT),
+                "LE_CONST" => {
+                    let value = parts[1].parse::<i64>().unwrap();
+                    self.instructions.push(Instruction::LeConst(value));
+                }
                 "PUSH_STR" => {
                     let value = &parts[1..].join(" ");
                     let value = value.trim_matches('"').to_string();
@@ -230,13 +251,23 @@ impl VM {
     pub fn from_bytecode(&mut self, bytecode: &str) {
         self.parse_instruction_line(bytecode);
     }
-
     pub fn read_bytecode_file(&mut self, path: &str) {
+        // reset vm state
+
         let source = std::fs::read_to_string(path).expect("Could not read file");
         self.parse_instruction_line(&source);
     }
 
     pub fn run(&mut self) {
+        self.stack.clear();
+        self.index = 0;
+        self.pointer_call = 0;
+        self.pointer_frame = 0;
+        // self.stack_frame.clear();
+        // self.stack_frame.push(HashMap::with_capacity(2));
+        self.fn_table.clear();
+
+
         while self.index < self.instructions.len() {
             let instruction = &self.instructions[self.index];
             match instruction {
@@ -244,12 +275,20 @@ impl VM {
                     let a = self.stack.pop().unwrap();
                     let b = self.stack.pop().unwrap();
                     self.stack.push(a + b);
-                }
+                },
+                Instruction::AddConst(value) => {
+                    let a = self.stack.pop().unwrap();
+                    self.stack.push( a + Value::Integer(value.clone()));
+                },
                 Instruction::Sub => {
                     let a = self.stack.pop().unwrap();
                     let b = self.stack.pop().unwrap();
                     self.stack.push(b - a);
                 }
+                Instruction::SubConst(value) => {
+                    let a = self.stack.pop().unwrap();
+                    self.stack.push( a - Value::Integer(value.clone()));
+                },
                 Instruction::Mul => {
                     let a = self.stack.pop().unwrap();
                     let b = self.stack.pop().unwrap();
@@ -283,20 +322,36 @@ impl VM {
                     }
 
                     _ => {
+
+                        let is_tail_call = self.instructions.get(self.index + 1) == Some(&Instruction::RET);
+                        
                         let fn_instructions = self.fn_table.get(name).expect("Function not found").clone();
-                        self.stack_frame.push(HashMap::new());
-                        self.stack_call.push(self.index);
+
+                        if is_tail_call {
+                            self.index = fn_instructions;
+                        } else {
+                            self.pointer_frame += 1;
+                        // self.stack_frame.push(HashMap::with_capacity(2));
+                        // self.stack_call.push(self.index);
+                        // optimization:
+                        self.stack_call[self.pointer_call] = self.index;
+                        self.pointer_call += 1;
+                        // antes
                         self.index = fn_instructions;
+                        }
                     }
+                    
                 },
                 Instruction::LoadGlobal(name) => {
-                    let value = self.stack_frame.last().unwrap().get(name).expect(format!("Variable {} not found", name).as_str());
+                    // let value = self.stack_frame.last().unwrap().get(name).expect(format!("Variable {} not found", name).as_str());
+                    let value = self.stack_frame.get(self.pointer_frame).unwrap().get(name).expect(format!("Variable {} not found", name).as_str());
                     self.stack.push(value.clone());
                 }
                 Instruction::StoreGlobal(name) => {
 
                     let value = self.stack.pop().expect("Value not found in stack");
-                    self.stack_frame.last_mut().unwrap().insert(name.clone(), value);
+                    // self.stack_frame.last_mut().unwrap().insert(name.clone(), value);
+                    self.stack_frame.get_mut(self.pointer_frame).unwrap().insert(name.clone(), value);
                 }
                 Instruction::GT => {
                     let a = self.stack.pop().unwrap();
@@ -351,7 +406,15 @@ impl VM {
                     } else {
                         Value::Integer(0)
                     });
-                }
+                },
+                Instruction::LeConst(value) => {
+                    let a = self.stack.pop().unwrap();
+                    self.stack.push(if a <= Value::Integer(value.clone()) {
+                        Value::Integer(1)
+                    } else {
+                        Value::Integer(0)
+                    });
+                },
                 Instruction::GE => {
                     let a = self.stack.pop().unwrap();
                     let b = self.stack.pop().unwrap();
@@ -390,12 +453,24 @@ impl VM {
                     self.fn_table.insert(name.clone(), fn_instructions);
                 },
                 Instruction::RET => {
-                    self.index = self.stack_call.pop().unwrap();
-                    self.stack_frame.pop();
+                    // self.index = self.stack_call.pop().unwrap();
+                    // opt
+                    if self.pointer_call > 0{
+                        self.pointer_call -= 1;
+                        self.index = self.stack_call[self.pointer_call];
+                        self.pointer_frame -= 1;
+                        // self.stack_frame.pop();
+                    }
+                    // here
                 }
                 Instruction::FnEnd => {
-                    self.index = self.stack_call.pop().unwrap();
-                    self.stack_frame.pop();
+                    // self.index = self.stack_call.pop().unwrap();
+                    // opt
+                    self.pointer_call -= 1;
+                    self.index = self.stack_call[self.pointer_call];
+                    // here
+                    self.pointer_frame -= 1;
+                    // self.stack_frame.pop();
                 }
             }
             self.index += 1;
