@@ -1,4 +1,3 @@
-use std::hint::black_box;
 use criterion::{criterion_group, criterion_main, Criterion};
 use ruston::vm;
 
@@ -10,7 +9,8 @@ fn criterion_benchmark(c: &mut Criterion) {
     vm.read_bytecode_file("output");
     c.bench_function("vm fibonacci", |b| b.iter(|| {
 
-        black_box(vm.run())}
+        vm.run();
+    }
     ));
 
 }
