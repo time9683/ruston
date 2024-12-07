@@ -49,10 +49,18 @@ fn main() {
         parser.parse();
         let mut generator = Bytecode::new(parser.program);
         let code = generator.generate();
+        // let code = generator.optimize(code);
         
         // write the code to a file
         let  output = std::fs::File::create("output");
-        std::io::Write::write_all(&mut output.unwrap(), code.as_bytes()).unwrap();   
+        std::io::Write::write_all(&mut output.unwrap(), code.as_bytes()).unwrap();  
+
+
+        let mut virtual_machine = vm::VM::from("output".to_string());
+        virtual_machine.run();
+
+
+
         // let mut generator = PythonGenerator::new(parser.program, parser.table);
         // let code = generator.generate();
         // println!("{}", code);
@@ -133,6 +141,7 @@ fn main() {
 
 fn get_type_and_value(token: &Token) -> (&str, String) {
     match token {
+        Token::While => ("While", "while".to_string()),
         Token::ArrowType => ("ArrowType", "->".to_string()),
         Token::In => ("In", "in".to_string()),
         Token::True => ("True", "true".to_string()),
@@ -164,7 +173,7 @@ fn get_type_and_value(token: &Token) -> (&str, String) {
         Token::Loop => ("Loop", "loop".to_string()),
         Token::Return => ("Return", "return".to_string()),
         Token::String(value) => ("String", value.clone()),
-        Token::EOF => ("EOF", "".to_string()),
+        Token::Eof => ("EOF", "".to_string()),
         Token::Colon => ("Colon", ":".to_string()),
         Token::TypeInt => ("TypeInt", "int".to_string()),
         Token::TypeFloat => ("TypeFloat", "float".to_string()),
@@ -180,24 +189,26 @@ fn get_type_and_value(token: &Token) -> (&str, String) {
 fn analysis_lexical(lexer: &mut Lexer) -> Vec<Token> {
     // loop through the tokens
     let mut tokens = Vec::new();
-
+    let now = SystemTime::now();
     loop {
         let token = lexer.get_next_token();
-        if token == Token::EOF {
+        if token == Token::Eof {
             break;
         }
         tokens.push(token);
     }
+    let elapsed = now.elapsed().unwrap();
+    println!("Elapsed time: {:?}uM", elapsed.as_micros());
     // sort tokens by their type
-    tokens.sort_by(|a, b| format!("{:?}", a).cmp(&format!("{:?}", b)));
+    // tokens.sort_by(|a, b| format!("{:?}", a).cmp(&format!("{:?}", b)));
 
-    // print tokens in a table format
-    println!("{:<20} | {:<20}", "Token Type", "Token Value");
-    println!("{:-<41}", "");
-    for token in &tokens {
-        let (token_type, token_value) = get_type_and_value(token);
-        println!("{:<20} | {:<20}", token_type, token_value);
-    }
+    // // print tokens in a table format
+    // println!("{:<20} | {:<20}", "Token Type", "Token Value");
+    // println!("{:-<41}", "");
+    // for token in &tokens {
+    //     let (token_type, token_value) = get_type_and_value(token);
+    //     println!("{:<20} | {:<20}", token_type, token_value);
+    // }
 
     tokens
 }
