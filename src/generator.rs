@@ -60,6 +60,19 @@ impl Visitor for PythonVisitor {
     format!("{}{}", " ".repeat(self.indent), exp)
   }
 
+
+  fn visit_while(&mut self, condition: &Expresion, body: &Vec<Statement>, scope_id: u32) -> String {
+    let mut code = format!("{}while {}:\n", " ".repeat(self.indent), condition.accept(self));
+    self.increment_indent();
+    for statement in body {
+      code.push_str(&statement.accept(self));
+      code.push('\n');
+    }
+    self.decrement_indent();
+    code
+  }
+
+
   fn visit_declaration(&mut self, name: &String, value: &Option<Expresion>) -> String {
     match value {
       Some(expr) => format!("{}{} = {}", " ".repeat(self.indent), name, expr.accept(self)),
