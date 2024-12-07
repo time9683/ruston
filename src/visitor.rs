@@ -41,6 +41,8 @@ pub trait Visitor {
   fn visit_for(&mut self, variable: &String, iterable: &Expresion, body: &Vec<Statement>, scope_id: u32) -> String;
   fn visit_fn_declaration(&mut self, name: &String, params: &Vec<String>, body: &Vec<Statement>, scope_id: u32) -> String;
   fn visit_return(&mut self, value: &Option<Expresion>) -> String;
+  fn visit_while(&mut self, condition: &Expresion, body: &Vec<Statement>, scope_id: u32) -> String;
+
 
   fn visit_literal(&mut self, literal: &Literal) -> String;
   fn visit_identifier(&mut self, identifier: &String) -> String;
