@@ -106,7 +106,7 @@ impl Visitable for Expresion{
 
 #[derive(Debug)]
 pub enum Statement {
-    ExpressionStatement(Expresion),
+    Expr(Expresion),
     Declaration(String, Option<Expresion>),
     Assignment(Expresion, Expresion),
     If(Expresion, Vec<Statement>, Option< Box<Statement>>, u32),
@@ -114,6 +114,7 @@ pub enum Statement {
     For(String,Expresion,Vec<Statement>, u32),
     FnDeclaration(String, Vec<String>, Vec<Statement>, u32),
     Return(Option<Expresion>),
+    While(Expresion, Vec<Statement>,u32),
 }
 
 
@@ -121,7 +122,7 @@ impl Visitable for  Statement{
 
     fn  accept(&self, visitor: &mut dyn Visitor) -> String {
         match self {
-            Statement::ExpressionStatement(expression) => visitor.visit_expression_statement(expression),
+            Statement::Expr(expression) => visitor.visit_expression_statement(expression),
             Statement::Declaration(id, expression) => visitor.visit_declaration(id, expression),
             Statement::Assignment(left, right) => visitor.visit_assignment(left, right),
             Statement::If(condition, block, else_block, scope_id) => visitor.visit_if(condition, block, else_block, *scope_id),
@@ -129,6 +130,7 @@ impl Visitable for  Statement{
             Statement::For(id, exp, block, scope_id) => visitor.visit_for(id, exp, block, *scope_id),
             Statement::FnDeclaration(id, params, block, scope_id) => visitor.visit_fn_declaration(id, params, block, *scope_id),
             Statement::Return(exp) => visitor.visit_return(exp),
+            Statement::While(condition, block, scope_id) => visitor.visit_while(condition, block, *scope_id),
         }
     }
 
@@ -157,7 +159,7 @@ impl<'a> Sintax<'a> {
 
     pub fn parse(&mut self) {
         let mut program = Vec::new();
-        while self.lexer.peek_token() != Token::EOF {
+        while self.lexer.peek_token() != Token::Eof {
             program.push(self.parse_statement());
         }
         self.program = program;
@@ -176,6 +178,7 @@ impl<'a> Sintax<'a> {
             Token::For => self.parse_for_loop(),
             Token::Function => self.func_declaration(),
             Token::Return => self.parse_return(),
+            Token::While => self.parse_while(),
 
 
 
@@ -217,7 +220,7 @@ impl<'a> Sintax<'a> {
             _ => {
                 let exp = self.parse_expresion();
                 if self.lexer.get_next_token() == Token::Semicolon {
-                    return Statement::ExpressionStatement(exp);
+                    return Statement::Expr(exp);
                 } else {
                     eprintln!("Expected semicolon");
                     exit(1);
@@ -396,6 +399,50 @@ impl<'a> Sintax<'a> {
     }
 
 
+    fn parse_while(&mut self) -> Statement{ 
+        self.lexer.get_next_token(); // consume while
+        // the parenthesis is optional
+        let mut have_left_paren:bool = false;
+
+        if self.lexer.peek_token() == Token::LeftParen {
+            self.lexer.get_next_token(); // consume (
+            have_left_paren = true;
+        }
+
+        let condition = self.parse_expresion();
+
+        if have_left_paren && self.lexer.peek_token() == Token::RightParen {
+            self.lexer.get_next_token(); // consume )
+
+            let scope_id = self.generate_scope_id();
+            self.table.create_scope(scope_id);
+            self.table.enter_scope(scope_id);
+            let block = self.parse_block();
+            self.table.exit_scope();
+            return Statement::While(condition, block, scope_id);
+        }
+        
+        if  !have_left_paren && self.lexer.peek_token() != Token::RightParen {
+            let scope_id = self.generate_scope_id();
+            self.table.create_scope(scope_id);
+            self.table.enter_scope(scope_id);
+            let block = self.parse_block();
+            self.table.exit_scope();
+            return Statement::While(condition, block, scope_id);
+        }
+
+
+        let (line,col) =  self.lexer.get_current_position();
+        eprintln!("Expected ')' at line {} col {}", line, col);
+        exit(1);
+
+
+    }
+
+
+
+
+
     fn parse_for_loop(&mut self) -> Statement {
         self.lexer.get_next_token(); // for
         
@@ -494,7 +541,7 @@ impl<'a> Sintax<'a> {
     fn parse_block(&mut self) -> Vec<Statement> {
         let mut block = Vec::new();
          self.lexer.get_next_token(); // consume  {
-        while self.lexer.peek_token() != Token::RightBrace && self.lexer.peek_token() != Token::EOF {
+        while self.lexer.peek_token() != Token::RightBrace && self.lexer.peek_token() != Token::Eof {
             block.push(self.parse_statement());
         }
         
@@ -598,7 +645,7 @@ impl<'a> Sintax<'a> {
     fn parse_expresion_statement(&mut self) -> Statement {
         let exp = self.parse_expresion();
         if self.lexer.get_next_token() == Token::Semicolon {
-            return Statement::ExpressionStatement(exp);
+            return Statement::Expr(exp);
         } else {
             let (line,col) =  self.lexer.get_current_position();
             eprintln!("Expected semicolon at line {} col {}", line, col);
@@ -996,6 +1043,25 @@ impl<'a> Sintax<'a> {
         let mut valid = false;
         
         match statement {
+
+            Statement::While(cond, body,_) => {
+                // Validate statements if the condition results in a boolean
+                type_collection = self.collect_types(cond, type_collection);
+                if type_collection[0] == DataType::Boolean {
+                    for statement in body {
+                        // Check until a type error is found
+                        valid = self.check_type(statement);
+                    }
+                } else {
+                    println!("Type Error: Condition in while statement must result in a boolean");
+                    print_expression(cond);
+                }
+                return valid;
+            }
+
+
+
+
             // Check the type of the innermost statements
             Statement::FnDeclaration(name, params, body, _) => {
                 for statement in body {
@@ -1116,7 +1182,7 @@ impl<'a> Sintax<'a> {
                 }
                 return true;
             }
-            Statement::ExpressionStatement(expr) => {
+            Statement::Expr(expr) => {
                 type_collection = self.collect_types(expr, type_collection);
                 if !self.check_collection(type_collection.clone()) {
                     println!("Type Error: Mismatching types in expression statement");
