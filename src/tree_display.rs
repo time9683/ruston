@@ -12,7 +12,17 @@ fn display_statement(statement: &Statement, indent: usize, is_last: bool) {
   let indent_str = " ".repeat(indent);
   let branch = if is_last { "└── " } else { "├── " };
   match statement {
-    Statement::ExpressionStatement(expr) => {
+
+    Statement::While(cond, body,_) => {
+      println!("{}{}While:", indent_str, branch);
+      display_expression(cond, indent + 4, false);
+      for (i, stmt) in body.iter().enumerate() {
+        display_statement(stmt, indent + 4, i == body.len() - 1);
+      }
+    }
+
+
+    Statement::Expr(expr) => {
       println!("{}{}ExpressionStatement:", indent_str, branch);
       display_expression(expr, indent + 4, true);
     }
