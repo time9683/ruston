@@ -133,12 +133,7 @@ impl SymbolTable {
 
     pub fn get_symbol(&self, value: &str) -> Option<&Symbol> {
         let symbols = self.get_all_symbols();
-        for symbol in symbols {
-            if symbol.value == value {
-                return Some(symbol);
-            }
-        }
-        None
+        symbols.into_iter().find(|&symbol| symbol.value == value)
     }
 
     pub fn get_params(&self, name: &str) -> Option<&Vec<DataType>> {
