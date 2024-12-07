@@ -1,7 +1,7 @@
 use std::fmt:: Display;
 use std::str::Chars;
 use std::iter::Peekable;
-#[derive(Debug, PartialEq, PartialOrd,Clone)]
+#[derive(Debug, PartialEq,Clone)]
 pub enum Number {
     Float(f32),
     Integer(i32),
@@ -19,6 +19,12 @@ impl Display for Number {
 
 impl Eq for Number {}
 
+impl PartialOrd for Number {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 impl Ord for Number {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         match (self, other) {
@@ -26,6 +32,35 @@ impl Ord for Number {
             (Number::Integer(a), Number::Integer(b)) => a.cmp(b),
             (Number::Float(_), Number::Integer(_)) => std::cmp::Ordering::Greater,
             (Number::Integer(_), Number::Float(_)) => std::cmp::Ordering::Less,
+        }
+    }
+    
+    fn max(self, other: Self) -> Self
+    where
+        Self: Sized,
+    {
+        std::cmp::max_by(self, other, Ord::cmp)
+    }
+    
+    fn min(self, other: Self) -> Self
+    where
+        Self: Sized,
+    {
+        std::cmp::min_by(self, other, Ord::cmp)
+    }
+    
+    fn clamp(self, min: Self, max: Self) -> Self
+    where
+        Self: Sized,
+        Self: PartialOrd,
+    {
+        assert!(min <= max);
+        if self < min {
+            min
+        } else if self > max {
+            max
+        } else {
+            self
         }
     }
 }
@@ -59,7 +94,7 @@ pub enum Token {
     Semicolon,    // ;
     Colon,        // :
     Dot,          // .
-    EOF,
+    Eof,
     TypeInt, // datatype
     TypeString, // datatype
     TypeFloat, // datatype
@@ -69,6 +104,7 @@ pub enum Token {
     ArrowType, // ->
     Range,
     RangeInclusive,
+    While
 }
 
 
@@ -105,11 +141,12 @@ impl  Display for Token {
             Token::Semicolon => write!(f, ";"),
             Token::Colon => write!(f, ":"),
             Token::Dot => write!(f, "."),
-            Token::EOF => write!(f, "EOF"),
+            Token::Eof => write!(f, "EOF"),
             Token::TypeInt => write!(f, "int"),
             Token::TypeString => write!(f, "string"),
             Token::TypeFloat => write!(f, "float"),
             Token::TypeBool => write!(f, "bool"),
+            Token::While => write!(f, "while"),
         }
     }
 }
@@ -212,7 +249,7 @@ impl<'a> Lexer<'a> {
         }
 
         while let Some(c) = self.current_char {
-            if c.is_digit(10) {
+            if c.is_ascii_digit() {
             number.push(c);
             self.advance();
             } else if c == '.' {
@@ -241,7 +278,7 @@ impl<'a> Lexer<'a> {
             }
 
             while let Some(c) = self.current_char {
-                if c.is_digit(10) {
+                if c.is_ascii_digit() {
                     number.push(c);
                     self.advance();
                 } else {
@@ -314,69 +351,62 @@ impl<'a> Lexer<'a> {
     }
 
     pub fn get_next_token(&mut self) -> Token {
-
-        if  self.current_char.is_none() {
+        if self.current_char.is_none() {
             self.advance();
         }
-
-
 
         if let Some(token) = self.lookahead.take() {
             return token;
         }
 
-        
         loop {
-            if let Some(c) = self.current_char {
-                match c {
-                    ' ' | '\n' | '\r' | '\t' => {
+            match self.current_char {
+                Some(c) => match (c, self.peek()) {
+                    (' ', _) | ('\n', _) | ('\r', _) | ('\t', _) => {
                         self.advance();
                     }
-                    '(' => {
+                    ('(', _) => {
                         self.advance();
                         return Token::LeftParen;
                     }
-                    ')' => {
+                    (')', _) => {
                         self.advance();
                         return Token::RightParen;
                     }
-                    '{' => {
+                    ('{', _) => {
                         self.advance();
                         return Token::LeftBrace;
                     }
-                    '}' => {
+                    ('}', _) => {
                         self.advance();
                         return Token::RightBrace;
                     }
-                    '[' => {
+                    ('[', _) => {
                         self.advance();
                         return Token::LeftBracket;
                     }
-                    ']' => {
+                    (']', _) => {
                         self.advance();
                         return Token::RightBracket;
                     }
-                    ',' => {
+                    (',', _) => {
                         self.advance();
                         return Token::Comma;
                     }
-
-                    ':' => {
+                    (':', _) => {
                         self.advance();
                         return Token::Colon;
                     }
-
-                    ';' => {
+                    (';', _) => {
                         self.advance();
                         return Token::Semicolon;
                     }
-                    '.' => {
-                        // print current
+                    ('.', _) => {
                         if self.peek() == Some('.') {
                             self.advance();
                             if self.peek() == Some('=') {
-                                self.advance(); // consume .
-                                self.advance(); // consume =
+                                self.advance();
+                                self.advance();
                                 return Token::RangeInclusive;
                             }
                             self.advance();
@@ -385,10 +415,8 @@ impl<'a> Lexer<'a> {
                         self.advance();
                         return Token::Dot;
                     }
-                    '+' | '-' | '*' | '/' | '%' => {
-                        // if operator is "/" evaluate if it is a comment  in line
-                        if c == '/' && self.peek() == Some('/') {
-                            // skip comment line
+                    ('+' | '-' | '*' | '/' | '%', _) => match c {
+                        '/' if self.peek() == Some('/') => {
                             while let Some(c) = self.current_char {
                                 if c == '\n' {
                                     break;
@@ -397,10 +425,7 @@ impl<'a> Lexer<'a> {
                             }
                             continue;
                         }
-
-                        // if operator is "/" evaluate if it is a comment block
-                        if c == '/' && self.peek() == Some('*') {
-                            // skip comment block
+                        '/' if self.peek() == Some('*') => {
                             self.advance();
                             self.advance();
                             let mut is_closed = false;
@@ -422,64 +447,49 @@ impl<'a> Lexer<'a> {
                             }
                             continue;
                         }
-
-                        // if operator is "-" evaluate if it is a negative number
-                        if c == '-' && self.peek().unwrap().is_digit(10) {
+                        '-' if self.peek().unwrap().is_ascii_digit() => {
                             return Token::Number(self.scan_number());
                         }
-
-                        if c == '*' && self.peek() == Some('*') {
+                        '*' if self.peek() == Some('*') => {
                             self.advance();
                             self.advance();
                             return Token::Operator("**".to_string());
                         }
-
-                        if c == '-' && self.peek().unwrap() == '>' {
+                        '-' if self.peek().unwrap() == '>' => {
                             self.advance();
                             self.advance();
                             return Token::ArrowType;
                         }
-
-                        self.advance();
-                        return Token::Operator(c.to_string());
-                    }
-                    '&' | '|' | '!' | '=' => {
-                        self.advance();
-                        if let Some(c2) = self.current_char {
-                            if (c == '&' && c2 == '&')
-                                || (c == '|' && c2 == '|')
-                                || (c == '=' && c2 == '=')
-                                || (c == '!' && c2 == '=')
-                            {
-                                self.advance();
-                                return Token::LogicalOperator(format!("{}{}", c, c2));
-                            } else if c == '=' {
-                                return Token::Equal;
-                            } else {
-                                return Token::Operator(c.to_string());
-                            }
-                        } else if c == '=' {
-                            return Token::Equal;
-                        } else {
+                        _ => {
+                            self.advance();
                             return Token::Operator(c.to_string());
                         }
-                    }
-                    '<' | '>' => {
+                    },
+                    ('&' | '|' | '!' | '=', _) => {
                         self.advance();
-                        if let Some(c2) = self.current_char {
-                            if c2 == '=' {
+                        match (c, self.current_char) {
+                            ('&', Some('&')) | ('|', Some('|')) | ('=', Some('=')) | ('!', Some('=')) => {
+                                let c2 = self.current_char.unwrap();
                                 self.advance();
-                                return Token::LogicalOperator(format!("{}=", c));
-                            } else {
-                                return Token::LogicalOperator(c.to_string());
+                                return Token::LogicalOperator(format!("{}{}", c, c2));
                             }
-                        } else {
-                            return Token::LogicalOperator(c.to_string());
+                            ('=', _) => return Token::Equal,
+                            _ => return Token::Operator(c.to_string()),
                         }
                     }
-                    '"' => return Token::String(self.scan_string()),
+                    ('<' | '>', _) => {
+                        self.advance();
+                        match self.current_char {
+                            Some('=') => {
+                                self.advance();
+                                return Token::LogicalOperator(format!("{}=", c));
+                            }
+                            _ => return Token::LogicalOperator(c.to_string()),
+                        }
+                    }
+                    ('"', _) => return Token::String(self.scan_string()),
                     _ => {
-                        if c.is_digit(10) {
+                        if c.is_ascii_digit() {
                             return Token::Number(self.scan_number());
                         } else if c.is_alphabetic() || c == '_' {
                             let identifier = self.scan_identifier_keyword();
@@ -499,15 +509,15 @@ impl<'a> Lexer<'a> {
                                 "else" => Token::Else,
                                 "true" => Token::True,
                                 "false" => Token::False,
+                                "while" => Token::While,
                                 _ => Token::Identifier(identifier),
                             };
                         } else {
                             panic!("Unexpected character: {}", c);
                         }
                     }
-                }
-            } else {
-                return Token::EOF;
+                },
+                None => return Token::Eof,
             }
         }
     }
@@ -518,7 +528,7 @@ impl<'a> Lexer<'a> {
         }
         let next_token = self.get_next_token();
         self.lookahead = Some(next_token.clone());
-        return next_token
+        next_token
     }
 }
 
