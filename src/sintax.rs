@@ -199,7 +199,7 @@ impl<'a> Sintax<'a> {
                             self.lexer.get_next_token(); // consume '='
                             let value = self.parse_expresion();
                             if self.lexer.get_next_token() == Token::Semicolon {
-                                return Statement::Assignment(expr, value);
+                                Statement::Assignment(expr, value)
                             } else {
                                 let (line, col) = self.lexer.get_current_position();
                                 eprintln!("Expected semicolon at line {} col {}", line, col);
@@ -220,7 +220,7 @@ impl<'a> Sintax<'a> {
             _ => {
                 let exp = self.parse_expresion();
                 if self.lexer.get_next_token() == Token::Semicolon {
-                    return Statement::Expr(exp);
+                    Statement::Expr(exp)
                 } else {
                     eprintln!("Expected semicolon");
                     exit(1);
@@ -251,7 +251,7 @@ impl<'a> Sintax<'a> {
             }
         }
         if self.lexer.get_next_token() == Token::RightParen {
-            return Expresion::Tuple(elements);
+            Expresion::Tuple(elements)
         } else {
             let (line,col) =  self.lexer.get_current_position();
             eprintln!("Expected ')' at line {} col {}", line, col);
@@ -283,7 +283,7 @@ impl<'a> Sintax<'a> {
             }
         }
         if self.lexer.get_next_token() == Token::RightBracket {
-            return Expresion::Array(elements);
+            Expresion::Array(elements)
         } else {
             let (line,col) =  self.lexer.get_current_position();
             eprintln!("Expected ']' at line {} col {}", line, col);
@@ -302,7 +302,7 @@ impl<'a> Sintax<'a> {
             Some(self.parse_expresion())
         };
         if self.lexer.get_next_token() == Token::Semicolon {
-            return Statement::Return(exp);
+            Statement::Return(exp)
         } else {
             let (line,col) =  self.lexer.get_current_position();
             eprintln!("Expected semicolon at line {} col {}", line, col);
@@ -390,7 +390,7 @@ impl<'a> Sintax<'a> {
             self.table.enter_scope(scope_id);
             let block = self.parse_block();
             self.table.exit_scope();
-            return Statement::FnDeclaration(id, params, block, scope_id);
+            Statement::FnDeclaration(id, params, block, scope_id)
         } else {
             let (line,col) =  self.lexer.get_current_position();
             eprintln!("Expected '(' at line {} col {}", line, col);
@@ -467,7 +467,7 @@ impl<'a> Sintax<'a> {
                 self.table.enter_scope(scope_id);
                 let block = self.parse_block();
                 self.table.exit_scope();
-                return Statement::For(id, exp, block, scope_id);
+                Statement::For(id, exp, block, scope_id)
             }else{
                 let (line,col) =  self.lexer.get_current_position();
                 eprintln!("Expected 'in' at line {} col {}", line, col);
@@ -521,7 +521,7 @@ impl<'a> Sintax<'a> {
                 } else {
                     None
                 };
-                return Statement::If(condition, block, else_block, scope_id);
+                Statement::If(condition, block, else_block, scope_id)
             } else {
                 let (line, col) = self.lexer.get_current_position();
                 eprintln!("Expected ')' at line {} col {}", line, col);
@@ -569,7 +569,7 @@ impl<'a> Sintax<'a> {
         if self.lexer.get_next_token() == Token::Equal {
             let exp = self.parse_expresion();
             if self.lexer.get_next_token() == Token::Semicolon {
-                return Statement::Assignment(Expresion::Identifier(id), exp);
+                Statement::Assignment(Expresion::Identifier(id), exp)
             } else {
                 let (line,col) =  self.lexer.get_current_position();
                 eprintln!("Expected semicolon at line {} col {}", line, col);
@@ -586,7 +586,7 @@ impl<'a> Sintax<'a> {
 
 
     fn parse_declaration(&mut self) -> Statement {
-        let is_const: bool =  if  self.lexer.get_next_token() == Token::Const  { true }  else  {false};
+        let is_const: bool =  self.lexer.get_next_token() == Token::Const;
         let id = self.lexer.get_next_token();
 
         match id {
@@ -611,7 +611,7 @@ impl<'a> Sintax<'a> {
                 let (line,col) =  self.lexer.get_current_position();
                 if self.lexer.get_next_token() == Token::Semicolon {
                     self.table.insert(Symbol::variable(id.clone(), line, 0, UseType::Declaration, data_type));
-                    return Statement::Declaration(id, expresion);
+                    Statement::Declaration(id, expresion)
                 } else {
                     eprintln!("Expected semicolon at line {} col {}", line, col);
                     exit(1);
@@ -645,7 +645,7 @@ impl<'a> Sintax<'a> {
     fn parse_expresion_statement(&mut self) -> Statement {
         let exp = self.parse_expresion();
         if self.lexer.get_next_token() == Token::Semicolon {
-            return Statement::Expr(exp);
+            Statement::Expr(exp)
         } else {
             let (line,col) =  self.lexer.get_current_position();
             eprintln!("Expected semicolon at line {} col {}", line, col);
@@ -764,19 +764,19 @@ impl<'a> Sintax<'a> {
         match token {
             Token::Identifier(id) => match self.lexer.peek_token() {
                 Token::LeftParen => {
-                    return self.parse_fncall(id);
+                    self.parse_fncall(id)
                 }
                 Token::Dot | Token::LeftBracket => {
                     let mut expr = Expresion::Identifier(id);
                     expr = self.parse_index_arr_tupla(expr);
-                    return expr;
+                    expr
                 }
                 _ => {
-                    return Expresion::Identifier(id.to_owned());
+                    Expresion::Identifier(id.to_owned())
                 }
             },
             Token::LeftBracket => {
-                return self.parse_array();
+                self.parse_array()
             }
             Token::LeftParen => {
 
@@ -795,11 +795,11 @@ impl<'a> Sintax<'a> {
 
 
                 if is_tuple {
-                    return self.parse_tuple();
+                    self.parse_tuple()
                 } else {
                     let exp =  self.parse_expresion();
                     if self.lexer.get_next_token() == Token::RightParen {
-                        return exp;
+                        exp
                     } else {
                         let (line,col) =  self.lexer.get_current_position();
                         eprintln!("Expected ')' at line {} col {}", line, col);
@@ -844,7 +844,7 @@ impl<'a> Sintax<'a> {
             }
         }
 
-        return Expresion::FnCall(name, args);
+        Expresion::FnCall(name, args)
     }
 
 
@@ -855,7 +855,7 @@ impl<'a> Sintax<'a> {
        
         if  self.lexer.peek_token() == Token::Colon {
             self.lexer.get_next_token(); // consume ':'
-            return Some(self.get_unit_type());
+            Some(self.get_unit_type())
 
         } else {
             None
@@ -902,7 +902,7 @@ impl<'a> Sintax<'a> {
 
                         if self.lexer.get_next_token() == Token::RightBracket{
 
-                            return DataType::Array(Box::new(data_type),n);
+                            DataType::Array(Box::new(data_type),n)
                         }else{
                             let (line,col) =  self.lexer.get_current_position();
                             eprintln!("Expected '[' at line {} col {}", line, col);
@@ -946,7 +946,7 @@ impl<'a> Sintax<'a> {
                     exit(1);
                 }
                 
-                return DataType::Tuple(types);
+                DataType::Tuple(types)
             }
             _ => {
                 let (line,col) =  self.lexer.get_current_position();
@@ -1056,7 +1056,7 @@ impl<'a> Sintax<'a> {
                     println!("Type Error: Condition in while statement must result in a boolean");
                     print_expression(cond);
                 }
-                return valid;
+                valid
             }
 
 
@@ -1071,7 +1071,7 @@ impl<'a> Sintax<'a> {
                         break;
                     }
                 }
-                return valid;
+                valid
             }
             Statement::If(cond, body, else_stmt,_) => {
                 let mut valid = false;
@@ -1085,7 +1085,7 @@ impl<'a> Sintax<'a> {
                 if let Some(else_stmt) = else_stmt {
                     valid =  self.check_type(else_stmt);
                 }
-                return valid;
+                valid
             }
             Statement::Loop(body,_) => {
                 for statement in body {
@@ -1095,7 +1095,7 @@ impl<'a> Sintax<'a> {
                         break;
                     }
                 }
-                return valid;
+                valid
             }
             Statement::For(var, range, body, _) => {
                 let mut valid_range = false;
@@ -1132,7 +1132,7 @@ impl<'a> Sintax<'a> {
                     println!("{:?}", print_expression(range));
                 }
 
-                return valid;
+                valid
             }
             
 
@@ -1146,9 +1146,9 @@ impl<'a> Sintax<'a> {
                         println!();
                         return false;
                     }
-                    return true;
+                    true
                 } else {
-                    return true;
+                    true
                 }
             }
             Statement::Declaration(id,  expr) => {
@@ -1163,9 +1163,9 @@ impl<'a> Sintax<'a> {
                         println!("{:?}", type_collection);
                         return false;
                     }
-                    return true;
+                    true
                 } else {
-                    return true;
+                    true
                 }
             }
             Statement::Assignment(expr1, expr2) => {
@@ -1180,7 +1180,7 @@ impl<'a> Sintax<'a> {
                     println!("{:?}", type_collection);
                     return false;
                 }
-                return true;
+                true
             }
             Statement::Expr(expr) => {
                 type_collection = self.collect_types(expr, type_collection);
@@ -1190,7 +1190,7 @@ impl<'a> Sintax<'a> {
                     println!();
                     println!("{:?}", type_collection);
                 }
-                return true;
+                true
             }
         }
     }
@@ -1217,7 +1217,7 @@ impl<'a> Sintax<'a> {
                     Token::Operator(_) => {
                         left_collection = self.collect_types(left, left_collection);
                         // Continue only if the left expression checks out and only has numbers
-                        if (&left_collection[0] == &DataType::Integer || &left_collection[0] == &DataType::Float) &&
+                        if (left_collection[0] == DataType::Integer || left_collection[0] == DataType::Float) &&
                             self.check_collection(left_collection.clone()) {
                                 left_type = left_collection[0].clone();
                         }
@@ -1229,7 +1229,7 @@ impl<'a> Sintax<'a> {
 
                         right_collection = self.collect_types(right, right_collection);
                         // Continue only if the right expression checks out and only has numbers
-                        if (&right_collection[0] == &DataType::Integer || &right_collection[0] == &DataType::Float) &&
+                        if (right_collection[0] == DataType::Integer || right_collection[0] == DataType::Float) &&
                             self.check_collection(right_collection.clone()) {
                                 right_type = right_collection[0].clone();
                         } else {
@@ -1251,7 +1251,7 @@ impl<'a> Sintax<'a> {
                                 // Same logic as arithmetic operations, but allows and returns boolean expressions exclusively
                                 left_collection = self.collect_types(left, left_collection);
                                 // Continue only if the left expression checks out and only has numbers
-                                if &left_collection[0] == &DataType::Boolean && 
+                                if left_collection[0] == DataType::Boolean && 
                                     self.check_collection(left_collection.clone()) {
                                         left_type = left_collection[0].clone();
                                 }
@@ -1263,7 +1263,7 @@ impl<'a> Sintax<'a> {
 
                                 right_collection = self.collect_types(right, right_collection);
                                 // Continue only if the right expression checks out and only has numbers
-                                if &right_collection[0] == &DataType::Boolean && 
+                                if right_collection[0] == DataType::Boolean && 
                                     self.check_collection(right_collection.clone()) {
                                         right_type = right_collection[0].clone();
                                 } else {
@@ -1283,7 +1283,7 @@ impl<'a> Sintax<'a> {
                                 // Allow only boolean expressions with numeric expressions
                                 left_collection = self.collect_types(left, left_collection);
                                 // Continue only if the left expression checks out and only has numbers
-                                if (&left_collection[0] == &DataType::Integer || &left_collection[0] == &DataType::Float) &&
+                                if (left_collection[0] == DataType::Integer || left_collection[0] == DataType::Float) &&
                                     self.check_collection(left_collection.clone()) {
                                         left_type = left_collection[0].clone();
                                 }
@@ -1295,7 +1295,7 @@ impl<'a> Sintax<'a> {
 
                                 right_collection = self.collect_types(right, right_collection);
                                 // Continue only if the right expression checks out and only has numbers
-                                if (&right_collection[0] == &DataType::Integer || &right_collection[0] == &DataType::Float) &&
+                                if (right_collection[0] == DataType::Integer || right_collection[0] == DataType::Float) &&
                                     self.check_collection(right_collection.clone()) {
                                         right_type = right_collection[0].clone();
                                 } else {
@@ -1537,7 +1537,7 @@ impl<'a> Sintax<'a> {
                 // If this is about tuples, then the previous match will handle it, right?
             }
         }
-        return type_collection;
+        type_collection
     }
 
     fn collect_id_type(&self, id: &String) -> DataType {
@@ -1566,7 +1566,7 @@ impl<'a> Sintax<'a> {
                 }
             }
         }
-        return DataType::Undefined;
+        DataType::Undefined
     }
     
     fn collect_param_type(&self, id: &String) -> DataType {
@@ -1579,15 +1579,12 @@ impl<'a> Sintax<'a> {
         let symbols = self.table.get_all_symbols();
         for symbol in symbols {
             // Check the parameters of the functions
-            match &symbol.kind {
-                SymbolKind::Function { parameters, param_types, .. } => {
-                    for (i, param) in parameters.iter().enumerate() {
-                        if param == id {
-                            return param_types[i].clone();
-                        }
+            if let SymbolKind::Function { parameters, param_types, .. } = &symbol.kind {
+                for (i, param) in parameters.iter().enumerate() {
+                    if param == id {
+                        return param_types[i].clone();
                     }
                 }
-                _ => {}
             }
         }
         DataType::Undefined
@@ -1600,10 +1597,8 @@ impl<'a> Sintax<'a> {
         for i in 0..type_collection.len() {
             if i == 0 {
                 data_type = &type_collection[i];
-            } else {
-                if data_type != &type_collection[i]  {
-                    return false;
-                }
+            } else if data_type != &type_collection[i]  {
+                return false;
             }
         }
         // TODO: This prints both errors, but it should only print the first one
@@ -1614,7 +1609,7 @@ impl<'a> Sintax<'a> {
             return false;
         }
         
-        return true;
+        true
     }
 }
 
