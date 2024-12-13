@@ -1,8 +1,5 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::{Add, Mul, Neg, Not, Sub};
-use std::rc::Rc;
-
 #[derive(Clone, Debug, PartialEq)]
 enum Instruction {
     Add,
@@ -44,20 +41,19 @@ enum Instruction {
     NeqConst(i64),
 }
 
-type MutableArray = Rc<RefCell<Vec<Value>>>;
-type MutableTuple = Rc<RefCell<HashMap<i64, Value>>>;
+type MutableArray = Vec<Value>;
+type MutableTuple = HashMap<i64, Value>;
 
 #[derive(Clone, Debug)]
-enum Value {
+enum Value{
     Integer(i64),
     String(String),
-    Array(MutableArray),
-    Tuple(MutableTuple),
     Range(i64, i64),
     MemoryRef(String),
     // Iterator(i64, i64),
 }
 
+#[derive(Clone, Debug)]
 enum ValInMemory {
     // rf counter mutable
     Array(MutableArray),
@@ -70,18 +66,11 @@ struct Memory {
 }
 
 impl Memory {
-    fn insert(&mut self, value: Value) -> Value {
+    fn insert(&mut self, value: ValInMemory) -> Value {
         let key = self.generate_key();
         self.memory.insert(
             key.clone(),
-            match value {
-                Value::Array(value) => ValInMemory::Array(value),
-                Value::Tuple(value) => ValInMemory::Tuple(value),
-                _ => {
-                    // dbg!(value);
-                    panic!("Invalid value")
-                }
-            },
+                value
         );
         Value::MemoryRef(key)
     }
@@ -89,22 +78,16 @@ impl Memory {
         self.memory.get(key).expect("Key not found")
     }
 
-    fn get_value(&self, key: &str) -> Value {
-        match self.get(key) {
-            ValInMemory::Array(value) => Value::Array(value.clone()),
-            ValInMemory::Tuple(value) => Value::Tuple(value.clone()),
-        }
+    fn get_value(&self, key: &str) -> &ValInMemory {
+        self.get(key) 
     }
 
     fn get_mut(&mut self, key: &str) -> &mut ValInMemory {
         self.memory.get_mut(key).expect("Key not found")
     }
 
-    fn get_value_mut(&mut self, key: &str) -> Value {
-        match self.get_mut(key) {
-            ValInMemory::Array(value) => Value::Array(value.clone()),
-            ValInMemory::Tuple(value) => Value::Tuple(value.clone()),
-        }
+    fn get_value_mut(&mut self, key: &str) -> &mut ValInMemory {
+         self.get_mut(key)
     }
 
     // fn remove(&mut self, key: &str) {
@@ -269,32 +252,41 @@ impl Value {
         match self {
             Value::Integer(value) => value.to_string(),
             Value::String(value) => value.clone(),
-            Value::Array(values) => {
-                let values = values.borrow();
-                let values = values
-                    .iter()
-                    .map(|value| value.to_string(memory))
-                    .collect::<Vec<String>>()
-                    .join(", ");
-                format!("[{}]", values)
-            }
+            // Value::Array(values) => {
+            //     let values = values.borrow();
+            //     let values = values
+            //         .iter()
+            //         .map(|value| value.to_string(memory))
+            //         .collect::<Vec<String>>()
+            //         .join(", ");
+            //     format!("[{}]", values)
+            // }
             Value::Range(start, end) => {
                 format!("{}..{}", start, end)
             }
             Value::MemoryRef(key) => {
                 let value = memory.get_value(key);
-                value.to_string(memory)
-            }
-            Value::Tuple(values) => {
-                let values = values.borrow();
-                let mut sorted_values = values.iter().collect::<Vec<(&i64, &Value)>>();
-                sorted_values.sort_by_key(|&(key, _)| key);
-                let values = sorted_values
-                    .iter()
-                    .map(|(_, value)| value.to_string(memory))
-                    .collect::<Vec<String>>()
-                    .join(", ");
-                format!("({})", values)
+                match value {
+                    ValInMemory::Array(array) => {
+                        let values = array
+                            .iter()
+                            .map(|value| value.to_string(memory))
+                            .collect::<Vec<String>>()
+                            .join(", ");
+                        format!("[{}]", values)
+                    }
+                    ValInMemory::Tuple(tuple) => {
+                        let mut sorted_values = tuple.iter().collect::<Vec<(&i64, &Value)>>();
+                        sorted_values.sort_by_key(|&(key, _)| key);
+                        let values = sorted_values
+                            .iter()
+                            .map(|(_, value)| value.to_string(memory))
+                            .collect::<Vec<String>>()
+                            .join(", ");
+                        format!("({})", values)
+                    }
+                    
+                }
             }
         }
     }
@@ -545,8 +537,7 @@ impl VM {
                         if let Value::MemoryRef(key) = value {
                             let array = self.memory.get_value(&key);
                             match array {
-                                Value::Array(array) => {
-                                    let array = array.borrow();
+                                ValInMemory::Array(array) => {
                                     self.stack.push(Value::Integer(array.len() as i64));
                                 }
                                 _ => panic!("Invalid len"),
@@ -779,7 +770,7 @@ impl VM {
 
                     self.stack.push(
                         self.memory
-                            .insert(Value::Array(Rc::new(RefCell::new(values)))),
+                            .insert(ValInMemory::Array(values)),
                     );
                 }
 
@@ -794,7 +785,7 @@ impl VM {
                             }
                             self.stack.push(
                                 self.memory
-                                    .insert(Value::Array(Rc::new(RefCell::new(values)))),
+                                    .insert(ValInMemory::Array(values)),
                             );
                         }
                         (Value::String(value), Value::Integer(times)) => {
@@ -804,43 +795,42 @@ impl VM {
                             }
                             self.stack.push(
                                 self.memory
-                                    .insert(Value::Array(Rc::new(RefCell::new(values)))),
+                                    .insert(ValInMemory::Array(values)),
                             );
                         }
                         (Value::MemoryRef(key), Value::Integer(times)) => {
-                            let array = self.memory.get_value(&key);
-                            match array {
-                                Value::Array(array) => {
-                                    let array = array.borrow();
+                            let memory_value = self.memory.get_value(&key).clone();
+                            // __memory_1
+                            match memory_value {
+                                ValInMemory::Array(array) => {
                                     let mut values =
                                         Vec::with_capacity(times as usize * array.len());
                                     for _ in 0..times {
-                                        values.push(self.memory.insert(Value::Array(Rc::new(
-                                            RefCell::new(array.clone()),
-                                        ))));
+                                        let ref_memo = self.memory.insert(ValInMemory::Array(
+                                            array.clone(),
+                                        ));
+
+                                        values.push(ref_memo);
                                     }
                                     self.stack.push(
                                         self.memory
-                                            .insert(Value::Array(Rc::new(RefCell::new(values)))),
+                                            .insert(ValInMemory::Array(values)),
                                     );
                                 }
                                 // [(1,2),(1,2)]
-                                Value::Tuple(tuple) => {
-                                    let tuple = tuple.borrow();
+                                ValInMemory::Tuple(tuple) => {
                                     // this is the values of the array
                                     let mut values =
                                         Vec::with_capacity(times as usize * tuple.len());
 
                                     for _ in 0..times {
-                                            values.push(self.memory.insert(Value::Tuple(Rc::new(RefCell::new(tuple.clone())))));
+                                            values.push(self.memory.insert(ValInMemory::Tuple(tuple.clone())));
                                     }
                                     self.stack.push(
                                         self.memory
-                                            .insert(Value::Array(Rc::new(RefCell::new(values)))),
+                                            .insert(ValInMemory::Array(values)),
                                     );
                                 }
-
-                                _ => panic!("Invalid repeat"),
                             }
                         }
                         _ => panic!("Invalid repeat"),
@@ -869,20 +859,17 @@ impl VM {
                         Value::MemoryRef(key) => {
                             let array = self.memory.get_value(&key);
                             match array {
-                                Value::Array(array) => {
-                                    let array = array.borrow();
+                                ValInMemory::Array(array) => {
                                     self.stack.push(array[index as usize].clone());
                                 }
 
-                                Value::Tuple(array) => {
-                                    let array = array.borrow();
+                                ValInMemory::Tuple(array) => {
                                     match array.get(&index) {
                                         Some(value) => self.stack.push(value.clone()),
                                         None => panic!("Index not found"),
                                     }
                                 }
 
-                                _ => panic!("Invalid index"),
                             }
                         }
                         _ => panic!("Invalid index"),
@@ -901,16 +888,13 @@ impl VM {
                         Value::MemoryRef(key) => {
                             let array = self.memory.get_value_mut(&key);
                             match array {
-                                Value::Array(array) => {
-                                    let mut array = array.borrow_mut();
+                                ValInMemory::Array(array) => {
                                     array[index as usize] = value;
                                 }
-                                Value::Tuple(array) => {
-                                    let mut array = array.borrow_mut();
+                                ValInMemory::Tuple(array) => {
                                     array.insert(index, value);
                                 }
 
-                                _ => panic!("Invalid index"),
                             }
                         }
                         _ => panic!("Invalid index"),
@@ -930,7 +914,7 @@ impl VM {
                     }
                     self.stack.push(
                         self.memory
-                            .insert(Value::Tuple(Rc::new(RefCell::new(values)))),
+                            .insert(ValInMemory::Tuple(values)),
                     );
                 }
                 Instruction::StoreGlobalDup(name) => {
