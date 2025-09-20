@@ -3,40 +3,36 @@
 #![allow(unused_imports)]
 #![allow(dead_code)]
 
+mod bytecode;
+mod generator;
 mod lexer;
 mod sintax;
 mod table;
 mod tree_display;
 mod visitor;
-mod generator;
 mod vm;
-mod bytecode;
 use std::time::SystemTime;
 
-
 use bytecode::Bytecode;
-use lexer::{Lexer,Token};
-use dialoguer::{theme::ColorfulTheme,Select};
+use dialoguer::{theme::ColorfulTheme, Select};
+use lexer::{Lexer, Token};
 use sintax::{DataType, Sintax, Statement};
+use table::{Symbol, SymbolTable, UseType};
 use tree_display::display_tree;
-use table::{Symbol,SymbolTable, UseType};
 
-use generator:: PythonGenerator;
-
+use generator::PythonGenerator;
 
 fn main() {
     // get the path to the file
-    let args  =  std::env::args().collect::<Vec<String>>();
-    if  args.len() < 2
-    {
+    let args = std::env::args().collect::<Vec<String>>();
+    if args.len() < 2 {
         // print the usage
         println!("Usage: cargo run <path_to_file>");
         return;
     }
     let path = &args[1];
     // check if the file extension is .rstn
-    if  !path.ends_with(".rstn")
-    {
+    if !path.ends_with(".rstn") {
         panic!("Invalid file extension");
     }
     // read the file
@@ -44,42 +40,32 @@ fn main() {
     // create a lexer
     let mut lexer = Lexer::new(&source);
 
-    if args.len() == 2{
+    if args.len() == 2 {
         let mut parser = Sintax::new(lexer.clone());
         parser.parse();
         let mut generator = Bytecode::new(parser.program);
         let code = generator.generate();
-        // let code = generator.optimize(code);
-        
-        // write the code to a file
-        let  output = std::fs::File::create("output");
-        std::io::Write::write_all(&mut output.unwrap(), code.as_bytes()).unwrap();  
+        let code = generator.optimize(code);
 
+        // write the code to a file
+        let output = std::fs::File::create("output");
+        std::io::Write::write_all(&mut output.unwrap(), code.as_bytes()).unwrap();
 
         let mut virtual_machine = vm::VM::from("output".to_string());
         virtual_machine.run();
 
-
-
         // let mut generator = PythonGenerator::new(parser.program, parser.table);
         // let code = generator.generate();
         // println!("{}", code);
-        return
+        return;
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-    let options = &["Lexical Analysis", "Syntax Analysis", "Semantic Analysis","Virtual Machine"];
+    let options = &[
+        "Lexical Analysis",
+        "Syntax Analysis",
+        "Semantic Analysis",
+        "Virtual Machine",
+    ];
     let selection = Select::with_theme(&ColorfulTheme::default())
         .with_prompt("Select the analysis you want to perform")
         .items(&options[..])
@@ -100,12 +86,14 @@ fn main() {
             println!("{:-<62}", "");
             for symbol in table.all_scopes {
                 for symbol in symbol.1 {
-                    println!("{:<20} | {:<20} | {:<20}", symbol.0, format!("{:?}", symbol.1.use_type), symbol.1.kind);
+                    println!(
+                        "{:<20} | {:<20} | {:<20}",
+                        symbol.0,
+                        format!("{:?}", symbol.1.use_type),
+                        symbol.1.kind
+                    );
                 }
             }
-            
-
-
         }
         2 => {
             let mut parser = Sintax::new(lexer);
@@ -118,26 +106,26 @@ fn main() {
             println!("{:-<62}", "");
             for symbol in table.all_scopes {
                 for symbol in symbol.1 {
-                    println!("{:<20} | {:<20} | {:<20}", symbol.0, format!("{:?}", symbol.1.use_type), symbol.1.kind);
+                    println!(
+                        "{:<20} | {:<20} | {:<20}",
+                        symbol.0,
+                        format!("{:?}", symbol.1.use_type),
+                        symbol.1.kind
+                    );
                 }
             }
-        },
+        }
         3 => {
             let mut vm = vm::VM::new();
             vm.read_bytecode_file("./output");
             vm.run();
         }
 
-
-
         _ => {
             println!("Invalid selection");
         }
-
     }
-
 }
-
 
 fn get_type_and_value(token: &Token) -> (&str, String) {
     match token {
@@ -158,12 +146,10 @@ fn get_type_and_value(token: &Token) -> (&str, String) {
         Token::Dot => ("Dot", ".".to_string()),
         Token::Equal => ("Equal", "=".to_string()),
         Token::Identifier(value) => ("Identifier", value.clone()),
-        Token::Number(value) => {
-            match value {
-                lexer::Number::Integer(value) => ("Number:Integer", value.to_string()),
-                lexer::Number::Float(value) => ("Number:Float", value.to_string()),
-            }
-        }
+        Token::Number(value) => match value {
+            lexer::Number::Integer(value) => ("Number:Integer", value.to_string()),
+            lexer::Number::Float(value) => ("Number:Float", value.to_string()),
+        },
         Token::Operator(value) => ("Operator", value.clone()),
         Token::LogicalOperator(value) => ("LogicalOperator", value.clone()),
         Token::Function => ("Function", "fn".to_string()),
@@ -182,7 +168,6 @@ fn get_type_and_value(token: &Token) -> (&str, String) {
         Token::Const => ("Const", "const".to_string()),
         Token::Range => ("Range", "..".to_string()),
         Token::RangeInclusive => ("RangeInclusive", "..=".to_string()),
-
     }
 }
 

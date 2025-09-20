@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::lexer::{Number, Token};
 use crate::sintax::{self, Expresion, Literal, Statement};
 use crate::table::SymbolTable;
@@ -191,6 +193,8 @@ struct ByteVisitor {
     indent: usize,
     instructions_count: usize,
     label_count: usize,
+    identifiers_count: usize,
+    map_identifiers: HashMap<String, usize>,
 }
 
 impl ByteVisitor {
@@ -199,6 +203,8 @@ impl ByteVisitor {
             indent,
             instructions_count: 0,
             label_count: 0,
+            identifiers_count: 10,
+            map_identifiers: HashMap::new(),
         }
     }
 
@@ -211,6 +217,18 @@ impl ByteVisitor {
         self.label_count += 1;
         label
     }
+
+
+    fn get_or_insert_identifier(&mut self, name: &str) -> usize {
+        let id = self.map_identifiers.entry(name.to_string()).or_insert_with(|| {
+            let current_id = self.identifiers_count;
+            self.identifiers_count += 1;
+            current_id
+        });
+        *id
+    }
+
+
 }
 
 impl Visitor for ByteVisitor {
@@ -220,12 +238,13 @@ impl Visitor for ByteVisitor {
 
     fn visit_declaration(&mut self, name: &str, value: &Option<Expresion>) -> String {
         let mut text = String::new();
+        let id = self.get_or_insert_identifier(name);
         if let Some(value) = value {
             text.push_str(&value.accept(self));
-            text.push_str(&format!("STORE_GLOBAL {}\n", name));
+            text.push_str(&format!("STORE_GLOBAL {}\n", id));
             self.increment_count();
         } else {
-            text.push_str(&format!("PUSH 0\nSTORE_GLOBAL {}\n", name));
+            text.push_str(&format!("PUSH 0\nSTORE_GLOBAL {}\n", id));
             self.increment_count();
             self.increment_count();
         }
@@ -237,7 +256,8 @@ impl Visitor for ByteVisitor {
         text.push_str(&right.accept(self));
         match left {
             Expresion::Identifier(name) => {
-                text.push_str(&format!("STORE_GLOBAL {}\n", name));
+                let id = self.get_or_insert_identifier(name);
+                text.push_str(&format!("STORE_GLOBAL {}\n", id));
                 self.increment_count();
             }
             Expresion::Index(array, index) => {
@@ -397,10 +417,16 @@ impl Visitor for ByteVisitor {
         scope_id: u32,
     ) -> String {
         let mut text = String::new();
-        text.push_str(&format!("DEFINE_FUNC {}\n", name));
+
+        let id = self.get_or_insert_identifier(name);
+
+        text.push_str(&format!("DEFINE_FUNC {}\n", id));
+
+
         self.increment_count();
         for param in params.iter().rev() {
-            text.push_str(&format!("STORE_GLOBAL {}\n", param));
+            let id = self.get_or_insert_identifier(param);
+            text.push_str(&format!("STORE_GLOBAL {}\n", id));
             self.increment_count();
         }
         for statement in body {
@@ -443,7 +469,8 @@ impl Visitor for ByteVisitor {
 
     fn visit_identifier(&mut self, identifier: &str) -> String {
         self.increment_count();
-        format!("LOAD_GLOBAL {}\n", identifier)
+        let id = self.get_or_insert_identifier(identifier);
+        format!("LOAD_GLOBAL {}\n", id)
     }
 
     fn visit_binary(&mut self, left: &Expresion, operator: &Token, right: &Expresion) -> String {
@@ -461,8 +488,13 @@ impl Visitor for ByteVisitor {
             text.push_str(&arg.accept(self));
         }
         match name {
-            "readline" => text.push_str("CALL input\n"),
-            _ => text.push_str(&format!("CALL {}\n", name)),
+            "readline" => text.push_str("CALL 1\n"),
+            "print" => text.push_str("CALL 0\n"),
+            _ => {
+                let id = self.get_or_insert_identifier(name);
+                text.push_str(&format!("CALL {}\n", id))
+            
+            }
         }
 
         self.increment_count();

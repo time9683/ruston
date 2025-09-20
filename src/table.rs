@@ -24,38 +24,50 @@ pub enum SymbolKind {
 impl fmt::Display for SymbolKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SymbolKind::Variable { data_type } => {
-                match data_type {
-                    Some(data) =>{
-                        write!(f, "{:?}", data)
-                    },
-                    None =>{
-                        write!(f,"no defined")
-                    }
-            
-
+            SymbolKind::Variable { data_type } => match data_type {
+                Some(data) => {
+                    write!(f, "{:?}", data)
                 }
-            }
-            SymbolKind::Function { data_type, parameters, param_types} => {
-                write!(f, "Function: {:?} with parameters {:?}", data_type, parameters.iter().zip(param_types.iter()).collect::<Vec<_>>())
+                None => {
+                    write!(f, "no defined")
+                }
+            },
+            SymbolKind::Function {
+                data_type,
+                parameters,
+                param_types,
+            } => {
+                write!(
+                    f,
+                    "Function: {:?} with parameters {:?}",
+                    data_type,
+                    parameters
+                        .iter()
+                        .zip(param_types.iter())
+                        .collect::<Vec<_>>()
+                )
             }
         }
     }
 }
 
-
-
 #[derive(Debug)]
 pub struct Symbol {
-    pub value: String, // Lexeme
-    pub  occurrence: usize, // Line of first occurrence
-    pub scope: u32,  // Scope level
+    pub value: String,     // Lexeme
+    pub occurrence: usize, // Line of first occurrence
+    pub scope: u32,        // Scope level
     pub use_type: UseType, // Type of identifier, either declaration or reference
-    pub   kind: SymbolKind, // Kind of symbol, either variable or function
+    pub kind: SymbolKind,  // Kind of symbol, either variable or function
 }
 
 impl Symbol {
-    pub fn variable(value: String, occurrence: usize, scope: u32, use_type: UseType, data_type: Option<DataType>) -> Self {
+    pub fn variable(
+        value: String,
+        occurrence: usize,
+        scope: u32,
+        use_type: UseType,
+        data_type: Option<DataType>,
+    ) -> Self {
         Symbol {
             value,
             occurrence,
@@ -65,13 +77,25 @@ impl Symbol {
         }
     }
 
-    pub fn function(value: String, occurrence: usize, scope: u32, use_type: UseType, data_type: Option<DataType>, parameters: Vec<String>, param_types: Vec<DataType>) -> Self {
+    pub fn function(
+        value: String,
+        occurrence: usize,
+        scope: u32,
+        use_type: UseType,
+        data_type: Option<DataType>,
+        parameters: Vec<String>,
+        param_types: Vec<DataType>,
+    ) -> Self {
         Symbol {
             value,
             occurrence,
             scope,
             use_type,
-            kind: SymbolKind::Function { data_type, parameters, param_types },
+            kind: SymbolKind::Function {
+                data_type,
+                parameters,
+                param_types,
+            },
         }
     }
 }
@@ -79,12 +103,11 @@ impl Symbol {
 #[derive(Debug)]
 pub struct SymbolTable {
     pub all_scopes: HashMap<u32, HashMap<String, Symbol>>, // Cambiar a HashMap con ID de scope
-    active_scopes: Vec<u32>, // Pila de IDs de scopes activos
+    active_scopes: Vec<u32>,                               // Pila de IDs de scopes activos
 }
 
 impl SymbolTable {
     pub fn new() -> Self {
-
         let mut table = SymbolTable {
             all_scopes: HashMap::new(),
             active_scopes: vec![0],
@@ -128,7 +151,10 @@ impl SymbolTable {
     }
 
     pub fn get_all_symbols(&self) -> Vec<&Symbol> {
-        self.all_scopes.values().flat_map(|scope| scope.values()).collect()
+        self.all_scopes
+            .values()
+            .flat_map(|scope| scope.values())
+            .collect()
     }
 
     pub fn get_symbol(&self, value: &str) -> Option<&Symbol> {
@@ -140,10 +166,15 @@ impl SymbolTable {
         // This functions returns a vector with the parameters of a function
         // in a tuple with the name of the parameter and its data type
         if let Some(symbol) = self.get_symbol(name) {
-            if let SymbolKind::Function { parameters, param_types, .. } = &symbol.kind {
+            if let SymbolKind::Function {
+                parameters,
+                param_types,
+                ..
+            } = &symbol.kind
+            {
                 return Some(param_types);
             }
         }
         None
-    } 
+    }
 }

@@ -1,0 +1,491 @@
+<?xml version="1.0" standalone="no"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg version="1.1" width="1200" height="342" onload="init(evt)" viewBox="0 0 1200 342" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:fg="http://github.com/jonhoo/inferno"><!--Flame graph stack visualization. See https://github.com/brendangregg/FlameGraph for latest version, and http://www.brendangregg.com/flamegraphs.html for examples.--><!--NOTES: --><defs><linearGradient id="background" y1="0" y2="1" x1="0" x2="0"><stop stop-color="#eeeeee" offset="5%"/><stop stop-color="#eeeeb0" offset="95%"/></linearGradient></defs><style type="text/css">
+text { font-family:monospace; font-size:12px }
+#title { text-anchor:middle; font-size:17px; }
+#matched { text-anchor:end; }
+#search { text-anchor:end; opacity:0.1; cursor:pointer; }
+#search:hover, #search.show { opacity:1; }
+#subtitle { text-anchor:middle; font-color:rgb(160,160,160); }
+#unzoom { cursor:pointer; }
+#frames > *:hover { stroke:black; stroke-width:0.5; cursor:pointer; }
+.hide { display:none; }
+.parent { opacity:0.5; }
+</style><script type="text/ecmascript"><![CDATA[
+        var nametype = 'Function:';
+        var fontsize = 12;
+        var fontwidth = 0.59;
+        var xpad = 10;
+        var inverted = false;
+        var searchcolor = 'rgb(230,0,230)';
+        var fluiddrawing = true;
+        var truncate_text_right = false;
+    ]]><![CDATA["use strict";
+var details, searchbtn, unzoombtn, matchedtxt, svg, searching, frames, known_font_width;
+function init(evt) {
+    details = document.getElementById("details").firstChild;
+    searchbtn = document.getElementById("search");
+    unzoombtn = document.getElementById("unzoom");
+    matchedtxt = document.getElementById("matched");
+    svg = document.getElementsByTagName("svg")[0];
+    frames = document.getElementById("frames");
+    known_font_width = get_monospace_width(frames);
+    total_samples = parseInt(frames.attributes.total_samples.value);
+    searching = 0;
+
+    // Use GET parameters to restore a flamegraph's state.
+    var restore_state = function() {
+        var params = get_params();
+        if (params.x && params.y)
+            zoom(find_group(document.querySelector('[*|x="' + params.x + '"][y="' + params.y + '"]')));
+        if (params.s)
+            search(params.s);
+    };
+
+    if (fluiddrawing) {
+        // Make width dynamic so the SVG fits its parent's width.
+        svg.removeAttribute("width");
+        // Edge requires us to have a viewBox that gets updated with size changes.
+        var isEdge = /Edge\/\d./i.test(navigator.userAgent);
+        if (!isEdge) {
+            svg.removeAttribute("viewBox");
+        }
+        var update_for_width_change = function() {
+            if (isEdge) {
+                svg.attributes.viewBox.value = "0 0 " + svg.width.baseVal.value + " " + svg.height.baseVal.value;
+            }
+
+            // Keep consistent padding on left and right of frames container.
+            frames.attributes.width.value = svg.width.baseVal.value - xpad * 2;
+
+            // Text truncation needs to be adjusted for the current width.
+            update_text_for_elements(frames.children);
+
+            // Keep search elements at a fixed distance from right edge.
+            var svgWidth = svg.width.baseVal.value;
+            searchbtn.attributes.x.value = svgWidth - xpad;
+            matchedtxt.attributes.x.value = svgWidth - xpad;
+        };
+        window.addEventListener('resize', function() {
+            update_for_width_change();
+        });
+        // This needs to be done asynchronously for Safari to work.
+        setTimeout(function() {
+            unzoom();
+            update_for_width_change();
+            restore_state();
+        }, 0);
+    } else {
+        restore_state();
+    }
+}
+// event listeners
+window.addEventListener("click", function(e) {
+    var target = find_group(e.target);
+    if (target) {
+        if (target.nodeName == "a") {
+            if (e.ctrlKey === false) return;
+            e.preventDefault();
+        }
+        if (target.classList.contains("parent")) unzoom();
+        zoom(target);
+
+        // set parameters for zoom state
+        var el = target.querySelector("rect");
+        if (el && el.attributes && el.attributes.y && el.attributes["fg:x"]) {
+            var params = get_params()
+            params.x = el.attributes["fg:x"].value;
+            params.y = el.attributes.y.value;
+            history.replaceState(null, null, parse_params(params));
+        }
+    }
+    else if (e.target.id == "unzoom") {
+        unzoom();
+
+        // remove zoom state
+        var params = get_params();
+        if (params.x) delete params.x;
+        if (params.y) delete params.y;
+        history.replaceState(null, null, parse_params(params));
+    }
+    else if (e.target.id == "search") search_prompt();
+}, false)
+// mouse-over for info
+// show
+window.addEventListener("mouseover", function(e) {
+    var target = find_group(e.target);
+    if (target) details.nodeValue = nametype + " " + g_to_text(target);
+}, false)
+// clear
+window.addEventListener("mouseout", function(e) {
+    var target = find_group(e.target);
+    if (target) details.nodeValue = ' ';
+}, false)
+// ctrl-F for search
+window.addEventListener("keydown",function (e) {
+    if (e.keyCode === 114 || (e.ctrlKey && e.keyCode === 70)) {
+        e.preventDefault();
+        search_prompt();
+    }
+}, false)
+// functions
+function get_params() {
+    var params = {};
+    var paramsarr = window.location.search.substr(1).split('&');
+    for (var i = 0; i < paramsarr.length; ++i) {
+        var tmp = paramsarr[i].split("=");
+        if (!tmp[0] || !tmp[1]) continue;
+        params[tmp[0]]  = decodeURIComponent(tmp[1]);
+    }
+    return params;
+}
+function parse_params(params) {
+    var uri = "?";
+    for (var key in params) {
+        uri += key + '=' + encodeURIComponent(params[key]) + '&';
+    }
+    if (uri.slice(-1) == "&")
+        uri = uri.substring(0, uri.length - 1);
+    if (uri == '?')
+        uri = window.location.href.split('?')[0];
+    return uri;
+}
+function find_child(node, selector) {
+    var children = node.querySelectorAll(selector);
+    if (children.length) return children[0];
+    return;
+}
+function find_group(node) {
+    var parent = node.parentElement;
+    if (!parent) return;
+    if (parent.id == "frames") return node;
+    return find_group(parent);
+}
+function orig_save(e, attr, val) {
+    if (e.attributes["fg:orig_" + attr] != undefined) return;
+    if (e.attributes[attr] == undefined) return;
+    if (val == undefined) val = e.attributes[attr].value;
+    e.setAttribute("fg:orig_" + attr, val);
+}
+function orig_load(e, attr) {
+    if (e.attributes["fg:orig_"+attr] == undefined) return;
+    e.attributes[attr].value = e.attributes["fg:orig_" + attr].value;
+    e.removeAttribute("fg:orig_" + attr);
+}
+function g_to_text(e) {
+    var text = find_child(e, "title").firstChild.nodeValue;
+    return (text)
+}
+function g_to_func(e) {
+    var func = g_to_text(e);
+    // if there's any manipulation we want to do to the function
+    // name before it's searched, do it here before returning.
+    return (func);
+}
+function get_monospace_width(frames) {
+    // Given the id="frames" element, return the width of text characters if
+    // this is a monospace font, otherwise return 0.
+    text = find_child(frames.children[0], "text");
+    originalContent = text.textContent;
+    text.textContent = "!";
+    bangWidth = text.getComputedTextLength();
+    text.textContent = "W";
+    wWidth = text.getComputedTextLength();
+    text.textContent = originalContent;
+    if (bangWidth === wWidth) {
+        return bangWidth;
+    } else {
+        return 0;
+    }
+}
+function update_text_for_elements(elements) {
+    // In order to render quickly in the browser, you want to do one pass of
+    // reading attributes, and one pass of mutating attributes. See
+    // https://web.dev/avoid-large-complex-layouts-and-layout-thrashing/ for details.
+
+    // Fall back to inefficient calculation, if we're variable-width font.
+    // TODO This should be optimized somehow too.
+    if (known_font_width === 0) {
+        for (var i = 0; i < elements.length; i++) {
+            update_text(elements[i]);
+        }
+        return;
+    }
+
+    var textElemNewAttributes = [];
+    for (var i = 0; i < elements.length; i++) {
+        var e = elements[i];
+        var r = find_child(e, "rect");
+        var t = find_child(e, "text");
+        var w = parseFloat(r.attributes.width.value) * frames.attributes.width.value / 100 - 3;
+        var txt = find_child(e, "title").textContent.replace(/\([^(]*\)$/,"");
+        var newX = format_percent((parseFloat(r.attributes.x.value) + (100 * 3 / frames.attributes.width.value)));
+
+        // Smaller than this size won't fit anything
+        if (w < 2 * known_font_width) {
+            textElemNewAttributes.push([newX, ""]);
+            continue;
+        }
+
+        // Fit in full text width
+        if (txt.length * known_font_width < w) {
+            textElemNewAttributes.push([newX, txt]);
+            continue;
+        }
+
+        var substringLength = Math.floor(w / known_font_width) - 2;
+        if (truncate_text_right) {
+            // Truncate the right side of the text.
+            textElemNewAttributes.push([newX, txt.substring(0, substringLength) + ".."]);
+            continue;
+        } else {
+            // Truncate the left side of the text.
+            textElemNewAttributes.push([newX, ".." + txt.substring(txt.length - substringLength, txt.length)]);
+            continue;
+        }
+    }
+
+    console.assert(textElemNewAttributes.length === elements.length, "Resize failed, please file a bug at https://github.com/jonhoo/inferno/");
+
+    // Now that we know new textContent, set it all in one go so we don't refresh a bazillion times.
+    for (var i = 0; i < elements.length; i++) {
+        var e = elements[i];
+        var values = textElemNewAttributes[i];
+        var t = find_child(e, "text");
+        t.attributes.x.value = values[0];
+        t.textContent = values[1];
+    }
+}
+
+function update_text(e) {
+    var r = find_child(e, "rect");
+    var t = find_child(e, "text");
+    var w = parseFloat(r.attributes.width.value) * frames.attributes.width.value / 100 - 3;
+    var txt = find_child(e, "title").textContent.replace(/\([^(]*\)$/,"");
+    t.attributes.x.value = format_percent((parseFloat(r.attributes.x.value) + (100 * 3 / frames.attributes.width.value)));
+
+    // Smaller than this size won't fit anything
+    if (w < 2 * fontsize * fontwidth) {
+        t.textContent = "";
+        return;
+    }
+    t.textContent = txt;
+    // Fit in full text width
+    if (t.getComputedTextLength() < w)
+        return;
+    if (truncate_text_right) {
+        // Truncate the right side of the text.
+        for (var x = txt.length - 2; x > 0; x--) {
+            if (t.getSubStringLength(0, x + 2) <= w) {
+                t.textContent = txt.substring(0, x) + "..";
+                return;
+            }
+        }
+    } else {
+        // Truncate the left side of the text.
+        for (var x = 2; x < txt.length; x++) {
+            if (t.getSubStringLength(x - 2, txt.length) <= w) {
+                t.textContent = ".." + txt.substring(x, txt.length);
+                return;
+            }
+        }
+    }
+    t.textContent = "";
+}
+// zoom
+function zoom_reset(e) {
+    if (e.tagName == "rect") {
+        e.attributes.x.value = format_percent(100 * parseInt(e.attributes["fg:x"].value) / total_samples);
+        e.attributes.width.value = format_percent(100 * parseInt(e.attributes["fg:w"].value) / total_samples);
+    }
+    if (e.childNodes == undefined) return;
+    for(var i = 0, c = e.childNodes; i < c.length; i++) {
+        zoom_reset(c[i]);
+    }
+}
+function zoom_child(e, x, zoomed_width_samples) {
+    if (e.tagName == "text") {
+        var parent_x = parseFloat(find_child(e.parentNode, "rect[x]").attributes.x.value);
+        e.attributes.x.value = format_percent(parent_x + (100 * 3 / frames.attributes.width.value));
+    } else if (e.tagName == "rect") {
+        e.attributes.x.value = format_percent(100 * (parseInt(e.attributes["fg:x"].value) - x) / zoomed_width_samples);
+        e.attributes.width.value = format_percent(100 * parseInt(e.attributes["fg:w"].value) / zoomed_width_samples);
+    }
+    if (e.childNodes == undefined) return;
+    for(var i = 0, c = e.childNodes; i < c.length; i++) {
+        zoom_child(c[i], x, zoomed_width_samples);
+    }
+}
+function zoom_parent(e) {
+    if (e.attributes) {
+        if (e.attributes.x != undefined) {
+            e.attributes.x.value = "0.0%";
+        }
+        if (e.attributes.width != undefined) {
+            e.attributes.width.value = "100.0%";
+        }
+    }
+    if (e.childNodes == undefined) return;
+    for(var i = 0, c = e.childNodes; i < c.length; i++) {
+        zoom_parent(c[i]);
+    }
+}
+function zoom(node) {
+    var attr = find_child(node, "rect").attributes;
+    var width = parseInt(attr["fg:w"].value);
+    var xmin = parseInt(attr["fg:x"].value);
+    var xmax = xmin + width;
+    var ymin = parseFloat(attr.y.value);
+    unzoombtn.classList.remove("hide");
+    var el = frames.children;
+    var to_update_text = [];
+    for (var i = 0; i < el.length; i++) {
+        var e = el[i];
+        var a = find_child(e, "rect").attributes;
+        var ex = parseInt(a["fg:x"].value);
+        var ew = parseInt(a["fg:w"].value);
+        // Is it an ancestor
+        if (!inverted) {
+            var upstack = parseFloat(a.y.value) > ymin;
+        } else {
+            var upstack = parseFloat(a.y.value) < ymin;
+        }
+        if (upstack) {
+            // Direct ancestor
+            if (ex <= xmin && (ex+ew) >= xmax) {
+                e.classList.add("parent");
+                zoom_parent(e);
+                to_update_text.push(e);
+            }
+            // not in current path
+            else
+                e.classList.add("hide");
+        }
+        // Children maybe
+        else {
+            // no common path
+            if (ex < xmin || ex >= xmax) {
+                e.classList.add("hide");
+            }
+            else {
+                zoom_child(e, xmin, width);
+                to_update_text.push(e);
+            }
+        }
+    }
+    update_text_for_elements(to_update_text);
+}
+function unzoom() {
+    unzoombtn.classList.add("hide");
+    var el = frames.children;
+    for(var i = 0; i < el.length; i++) {
+        el[i].classList.remove("parent");
+        el[i].classList.remove("hide");
+        zoom_reset(el[i]);
+    }
+    update_text_for_elements(el);
+}
+// search
+function reset_search() {
+    var el = document.querySelectorAll("#frames rect");
+    for (var i = 0; i < el.length; i++) {
+        orig_load(el[i], "fill")
+    }
+    var params = get_params();
+    delete params.s;
+    history.replaceState(null, null, parse_params(params));
+}
+function search_prompt() {
+    if (!searching) {
+        var term = prompt("Enter a search term (regexp " +
+            "allowed, eg: ^ext4_)", "");
+        if (term != null) {
+            search(term)
+        }
+    } else {
+        reset_search();
+        searching = 0;
+        searchbtn.classList.remove("show");
+        searchbtn.firstChild.nodeValue = "Search"
+        matchedtxt.classList.add("hide");
+        matchedtxt.firstChild.nodeValue = ""
+    }
+}
+function search(term) {
+    var re = new RegExp(term);
+    var el = frames.children;
+    var matches = new Object();
+    var maxwidth = 0;
+    for (var i = 0; i < el.length; i++) {
+        var e = el[i];
+        // Skip over frames which are either not visible, or below the zoomed-to frame
+        if (e.classList.contains("hide") || e.classList.contains("parent")) {
+            continue;
+        }
+        var func = g_to_func(e);
+        var rect = find_child(e, "rect");
+        if (func == null || rect == null)
+            continue;
+        // Save max width. Only works as we have a root frame
+        var w = parseInt(rect.attributes["fg:w"].value);
+        if (w > maxwidth)
+            maxwidth = w;
+        if (func.match(re)) {
+            // highlight
+            var x = parseInt(rect.attributes["fg:x"].value);
+            orig_save(rect, "fill");
+            rect.attributes.fill.value = searchcolor;
+            // remember matches
+            if (matches[x] == undefined) {
+                matches[x] = w;
+            } else {
+                if (w > matches[x]) {
+                    // overwrite with parent
+                    matches[x] = w;
+                }
+            }
+            searching = 1;
+        }
+    }
+    if (!searching)
+        return;
+    var params = get_params();
+    params.s = term;
+    history.replaceState(null, null, parse_params(params));
+
+    searchbtn.classList.add("show");
+    searchbtn.firstChild.nodeValue = "Reset Search";
+    // calculate percent matched, excluding vertical overlap
+    var count = 0;
+    var lastx = -1;
+    var lastw = 0;
+    var keys = Array();
+    for (k in matches) {
+        if (matches.hasOwnProperty(k))
+            keys.push(k);
+    }
+    // sort the matched frames by their x location
+    // ascending, then width descending
+    keys.sort(function(a, b){
+        return a - b;
+    });
+    // Step through frames saving only the biggest bottom-up frames
+    // thanks to the sort order. This relies on the tree property
+    // where children are always smaller than their parents.
+    for (var k in keys) {
+        var x = parseInt(keys[k]);
+        var w = matches[keys[k]];
+        if (x >= lastx + lastw) {
+            count += w;
+            lastx = x;
+            lastw = w;
+        }
+    }
+    // display matched percent
+    matchedtxt.classList.remove("hide");
+    var pct = 100 * count / maxwidth;
+    if (pct != 100) pct = pct.toFixed(1);
+    matchedtxt.firstChild.nodeValue = "Matched: " + pct + "%";
+}
+function format_percent(n) {
+    return n.toFixed(4) + "%";
+}
+]]></script><rect x="0" y="0" width="100%" height="342" fill="url(#background)"/><text id="title" fill="rgb(0,0,0)" x="50.0000%" y="24.00">Flame Graph</text><text id="details" fill="rgb(0,0,0)" x="10" y="325.00"> </text><text id="unzoom" class="hide" fill="rgb(0,0,0)" x="10" y="24.00">Reset Zoom</text><text id="search" fill="rgb(0,0,0)" x="1190" y="24.00">Search</text><text id="matched" fill="rgb(0,0,0)" x="1190" y="325.00"> </text><svg id="frames" x="10" width="1180" total_samples="320248055487"><g><title>[rustup] (60,107,250 samples, 0.02%)</title><rect x="0.0120%" y="69" width="0.0188%" height="15" fill="rgb(227,0,7)" fg:x="38403440" fg:w="60107250"/><text x="0.2620%" y="79.50"></text></g><g><title>[rustup] (53,635,524 samples, 0.02%)</title><rect x="0.0140%" y="53" width="0.0167%" height="15" fill="rgb(217,0,24)" fg:x="44875166" fg:w="53635524"/><text x="0.2640%" y="63.50"></text></g><g><title>[rustup] (44,403,276 samples, 0.01%)</title><rect x="0.0169%" y="37" width="0.0139%" height="15" fill="rgb(221,193,54)" fg:x="54107414" fg:w="44403276"/><text x="0.2669%" y="47.50"></text></g><g><title>[rustup] (63,776,161 samples, 0.02%)</title><rect x="0.0120%" y="85" width="0.0199%" height="15" fill="rgb(248,212,6)" fg:x="38403440" fg:w="63776161"/><text x="0.2620%" y="95.50"></text></g><g><title>[libc.so.6] (67,559,992 samples, 0.02%)</title><rect x="0.0120%" y="229" width="0.0211%" height="15" fill="rgb(208,68,35)" fg:x="38403440" fg:w="67559992"/><text x="0.2620%" y="239.50"></text></g><g><title>[rustup] (67,559,992 samples, 0.02%)</title><rect x="0.0120%" y="213" width="0.0211%" height="15" fill="rgb(232,128,0)" fg:x="38403440" fg:w="67559992"/><text x="0.2620%" y="223.50"></text></g><g><title>[rustup] (67,559,992 samples, 0.02%)</title><rect x="0.0120%" y="197" width="0.0211%" height="15" fill="rgb(207,160,47)" fg:x="38403440" fg:w="67559992"/><text x="0.2620%" y="207.50"></text></g><g><title>[rustup] (67,559,992 samples, 0.02%)</title><rect x="0.0120%" y="181" width="0.0211%" height="15" fill="rgb(228,23,34)" fg:x="38403440" fg:w="67559992"/><text x="0.2620%" y="191.50"></text></g><g><title>[rustup] (67,559,992 samples, 0.02%)</title><rect x="0.0120%" y="165" width="0.0211%" height="15" fill="rgb(218,30,26)" fg:x="38403440" fg:w="67559992"/><text x="0.2620%" y="175.50"></text></g><g><title>[rustup] (67,559,992 samples, 0.02%)</title><rect x="0.0120%" y="149" width="0.0211%" height="15" fill="rgb(220,122,19)" fg:x="38403440" fg:w="67559992"/><text x="0.2620%" y="159.50"></text></g><g><title>[rustup] (67,559,992 samples, 0.02%)</title><rect x="0.0120%" y="133" width="0.0211%" height="15" fill="rgb(250,228,42)" fg:x="38403440" fg:w="67559992"/><text x="0.2620%" y="143.50"></text></g><g><title>[rustup] (67,559,992 samples, 0.02%)</title><rect x="0.0120%" y="117" width="0.0211%" height="15" fill="rgb(240,193,28)" fg:x="38403440" fg:w="67559992"/><text x="0.2620%" y="127.50"></text></g><g><title>[rustup] (67,559,992 samples, 0.02%)</title><rect x="0.0120%" y="101" width="0.0211%" height="15" fill="rgb(216,20,37)" fg:x="38403440" fg:w="67559992"/><text x="0.2620%" y="111.50"></text></g><g><title>[rustup] (88,447,432 samples, 0.03%)</title><rect x="0.0059%" y="261" width="0.0276%" height="15" fill="rgb(206,188,39)" fg:x="18840675" fg:w="88447432"/><text x="0.2559%" y="271.50"></text></g><g><title>__libc_start_main (68,884,667 samples, 0.02%)</title><rect x="0.0120%" y="245" width="0.0215%" height="15" fill="rgb(217,207,13)" fg:x="38403440" fg:w="68884667"/><text x="0.2620%" y="255.50"></text></g><g><title>cargo (181,306,103 samples, 0.06%)</title><rect x="0.0000%" y="277" width="0.0566%" height="15" fill="rgb(231,73,38)" fg:x="0" fg:w="181306103"/><text x="0.2500%" y="287.50"></text></g><g><title>alloc::vec::Vec&lt;T,A&gt;::as_ptr (851,227,720 samples, 0.27%)</title><rect x="14.2715%" y="213" width="0.2658%" height="15" fill="rgb(225,20,46)" fg:x="45704220617" fg:w="851227720"/><text x="14.5215%" y="223.50"></text></g><g><title>alloc::raw_vec::RawVec&lt;T,A&gt;::ptr (541,706,214 samples, 0.17%)</title><rect x="14.3682%" y="197" width="0.1692%" height="15" fill="rgb(210,31,41)" fg:x="46013742123" fg:w="541706214"/><text x="14.6182%" y="207.50"></text></g><g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::ptr (541,706,214 samples, 0.17%)</title><rect x="14.3682%" y="181" width="0.1692%" height="15" fill="rgb(221,200,47)" fg:x="46013742123" fg:w="541706214"/><text x="14.6182%" y="191.50"></text></g><g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::non_null (541,706,214 samples, 0.17%)</title><rect x="14.3682%" y="165" width="0.1692%" height="15" fill="rgb(226,26,5)" fg:x="46013742123" fg:w="541706214"/><text x="14.6182%" y="175.50"></text></g><g><title>core::ptr::unique::Unique&lt;T&gt;::cast (260,918,561 samples, 0.08%)</title><rect x="14.4558%" y="149" width="0.0815%" height="15" fill="rgb(249,33,26)" fg:x="46294529776" fg:w="260918561"/><text x="14.7058%" y="159.50"></text></g><g><title>core::ptr::non_null::NonNull&lt;T&gt;::cast (260,918,561 samples, 0.08%)</title><rect x="14.4558%" y="133" width="0.0815%" height="15" fill="rgb(235,183,28)" fg:x="46294529776" fg:w="260918561"/><text x="14.7058%" y="143.50"></text></g><g><title>core::fmt::Arguments::new_const (562,259,305 samples, 0.18%)</title><rect x="16.5659%" y="149" width="0.1756%" height="15" fill="rgb(221,5,38)" fg:x="53052017755" fg:w="562259305"/><text x="16.8159%" y="159.50"></text></g><g><title>core::ub_checks::is_aligned_and_not_null (9,656,827,252 samples, 3.02%)</title><rect x="15.0452%" y="181" width="3.0154%" height="15" fill="rgb(247,18,42)" fg:x="48182028331" fg:w="9656827252"/><text x="15.2952%" y="191.50">cor..</text></g><g><title>core::ptr::const_ptr::&lt;impl *const T&gt;::is_aligned_to (9,214,611,761 samples, 2.88%)</title><rect x="15.1833%" y="165" width="2.8773%" height="15" fill="rgb(241,131,45)" fg:x="48624243822" fg:w="9214611761"/><text x="15.4333%" y="175.50">co..</text></g><g><title>core::num::&lt;impl usize&gt;::is_power_of_two (4,224,578,523 samples, 1.32%)</title><rect x="16.7415%" y="149" width="1.3192%" height="15" fill="rgb(249,31,29)" fg:x="53614277060" fg:w="4224578523"/><text x="16.9915%" y="159.50"></text></g><g><title>core::num::&lt;impl usize&gt;::count_ones (4,224,578,523 samples, 1.32%)</title><rect x="16.7415%" y="133" width="1.3192%" height="15" fill="rgb(225,111,53)" fg:x="53614277060" fg:w="4224578523"/><text x="16.9915%" y="143.50"></text></g><g><title>&lt;alloc::vec::Vec&lt;T,A&gt; as core::ops::deref::Deref&gt;::deref (29,140,723,782 samples, 9.10%)</title><rect x="13.7562%" y="229" width="9.0994%" height="15" fill="rgb(238,160,17)" fg:x="44054046365" fg:w="29140723782"/><text x="14.0062%" y="239.50">&lt;alloc::vec::..</text></g><g><title>core::slice::raw::from_raw_parts (26,639,321,810 samples, 8.32%)</title><rect x="14.5373%" y="213" width="8.3183%" height="15" fill="rgb(214,148,48)" fg:x="46555448337" fg:w="26639321810"/><text x="14.7873%" y="223.50">core::slice:..</text></g><g><title>core::slice::raw::from_raw_parts::precondition_check (26,361,833,587 samples, 8.23%)</title><rect x="14.6240%" y="197" width="8.2317%" height="15" fill="rgb(232,36,49)" fg:x="46832936560" fg:w="26361833587"/><text x="14.8740%" y="207.50">core::slice..</text></g><g><title>core::ub_checks::is_valid_allocation_size (15,355,914,564 samples, 4.80%)</title><rect x="18.0606%" y="181" width="4.7950%" height="15" fill="rgb(209,103,24)" fg:x="57838855583" fg:w="15355914564"/><text x="18.3106%" y="191.50">core::..</text></g><g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::non_null (418,220,085 samples, 0.13%)</title><rect x="23.3834%" y="165" width="0.1306%" height="15" fill="rgb(229,88,8)" fg:x="74884782649" fg:w="418220085"/><text x="23.6334%" y="175.50"></text></g><g><title>core::ptr::unique::Unique&lt;T&gt;::cast (185,047,576 samples, 0.06%)</title><rect x="23.4562%" y="149" width="0.0578%" height="15" fill="rgb(213,181,19)" fg:x="75117955158" fg:w="185047576"/><text x="23.7062%" y="159.50"></text></g><g><title>core::ptr::non_null::NonNull&lt;T&gt;::cast (185,047,576 samples, 0.06%)</title><rect x="23.4562%" y="133" width="0.0578%" height="15" fill="rgb(254,191,54)" fg:x="75117955158" fg:w="185047576"/><text x="23.7062%" y="143.50"></text></g><g><title>alloc::vec::Vec&lt;T,A&gt;::as_mut_ptr (425,685,877 samples, 0.13%)</title><rect x="23.3822%" y="213" width="0.1329%" height="15" fill="rgb(241,83,37)" fg:x="74881130783" fg:w="425685877"/><text x="23.6322%" y="223.50"></text></g><g><title>alloc::raw_vec::RawVec&lt;T,A&gt;::ptr (422,034,011 samples, 0.13%)</title><rect x="23.3834%" y="197" width="0.1318%" height="15" fill="rgb(233,36,39)" fg:x="74884782649" fg:w="422034011"/><text x="23.6334%" y="207.50"></text></g><g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::ptr (422,034,011 samples, 0.13%)</title><rect x="23.3834%" y="181" width="0.1318%" height="15" fill="rgb(226,3,54)" fg:x="74884782649" fg:w="422034011"/><text x="23.6334%" y="191.50"></text></g><g><title>core::fmt::Arguments::new_const (1,266,383,223 samples, 0.40%)</title><rect x="24.6027%" y="149" width="0.3954%" height="15" fill="rgb(245,192,40)" fg:x="78789530859" fg:w="1266383223"/><text x="24.8527%" y="159.50"></text></g><g><title>core::ub_checks::is_aligned_and_not_null (5,860,952,265 samples, 1.83%)</title><rect x="23.9536%" y="181" width="1.8301%" height="15" fill="rgb(238,167,29)" fg:x="76710941608" fg:w="5860952265"/><text x="24.2036%" y="191.50">c..</text></g><g><title>core::ptr::const_ptr::&lt;impl *const T&gt;::is_aligned_to (5,627,648,777 samples, 1.76%)</title><rect x="24.0265%" y="165" width="1.7573%" height="15" fill="rgb(232,182,51)" fg:x="76944245096" fg:w="5627648777"/><text x="24.2765%" y="175.50"></text></g><g><title>core::num::&lt;impl usize&gt;::is_power_of_two (2,515,979,791 samples, 0.79%)</title><rect x="24.9981%" y="149" width="0.7856%" height="15" fill="rgb(231,60,39)" fg:x="80055914082" fg:w="2515979791"/><text x="25.2481%" y="159.50"></text></g><g><title>core::num::&lt;impl usize&gt;::count_ones (2,515,979,791 samples, 0.79%)</title><rect x="24.9981%" y="133" width="0.7856%" height="15" fill="rgb(208,69,12)" fg:x="80055914082" fg:w="2515979791"/><text x="25.2481%" y="143.50"></text></g><g><title>&lt;alloc::vec::Vec&lt;T,A&gt; as core::ops::deref::DerefMut&gt;::deref_mut (14,669,091,046 samples, 4.58%)</title><rect x="22.8556%" y="229" width="4.5805%" height="15" fill="rgb(235,93,37)" fg:x="73194770147" fg:w="14669091046"/><text x="23.1056%" y="239.50">&lt;allo..</text></g><g><title>core::slice::raw::from_raw_parts_mut (12,557,044,533 samples, 3.92%)</title><rect x="23.5152%" y="213" width="3.9210%" height="15" fill="rgb(213,116,39)" fg:x="75306816660" fg:w="12557044533"/><text x="23.7652%" y="223.50">core..</text></g><g><title>core::slice::raw::from_raw_parts_mut::precondition_check (12,557,044,533 samples, 3.92%)</title><rect x="23.5152%" y="197" width="3.9210%" height="15" fill="rgb(222,207,29)" fg:x="75306816660" fg:w="12557044533"/><text x="23.7652%" y="207.50">core..</text></g><g><title>core::ub_checks::is_valid_allocation_size (5,291,967,320 samples, 1.65%)</title><rect x="25.7837%" y="181" width="1.6525%" height="15" fill="rgb(206,96,30)" fg:x="82571893873" fg:w="5291967320"/><text x="26.0337%" y="191.50"></text></g><g><title>alloc::vec::Vec&lt;T,A&gt;::as_ptr (2,089,349,562 samples, 0.65%)</title><rect x="29.0659%" y="197" width="0.6524%" height="15" fill="rgb(218,138,4)" fg:x="93083019484" fg:w="2089349562"/><text x="29.3159%" y="207.50"></text></g><g><title>alloc::raw_vec::RawVec&lt;T,A&gt;::ptr (2,077,617,375 samples, 0.65%)</title><rect x="29.0696%" y="181" width="0.6488%" height="15" fill="rgb(250,191,14)" fg:x="93094751671" fg:w="2077617375"/><text x="29.3196%" y="191.50"></text></g><g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::ptr (751,940,189 samples, 0.23%)</title><rect x="29.4835%" y="165" width="0.2348%" height="15" fill="rgb(239,60,40)" fg:x="94420428857" fg:w="751940189"/><text x="29.7335%" y="175.50"></text></g><g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::non_null (751,940,189 samples, 0.23%)</title><rect x="29.4835%" y="149" width="0.2348%" height="15" fill="rgb(206,27,48)" fg:x="94420428857" fg:w="751940189"/><text x="29.7335%" y="159.50"></text></g><g><title>core::fmt::Arguments::new_const (3,280,028,371 samples, 1.02%)</title><rect x="37.0598%" y="133" width="1.0242%" height="15" fill="rgb(225,35,8)" fg:x="118683174783" fg:w="3280028371"/><text x="37.3098%" y="143.50"></text></g><g><title>core::ptr::const_ptr::&lt;impl *const T&gt;::is_aligned_to (32,354,623,584 samples, 10.10%)</title><rect x="32.7693%" y="149" width="10.1030%" height="15" fill="rgb(250,213,24)" fg:x="104943014558" fg:w="32354623584"/><text x="33.0193%" y="159.50">core::ptr::cons..</text></g><g><title>core::num::&lt;impl usize&gt;::is_power_of_two (15,334,434,988 samples, 4.79%)</title><rect x="38.0840%" y="133" width="4.7883%" height="15" fill="rgb(247,123,22)" fg:x="121963203154" fg:w="15334434988"/><text x="38.3340%" y="143.50">core::..</text></g><g><title>core::num::&lt;impl usize&gt;::count_ones (15,334,434,988 samples, 4.79%)</title><rect x="38.0840%" y="117" width="4.7883%" height="15" fill="rgb(231,138,38)" fg:x="121963203154" fg:w="15334434988"/><text x="38.3340%" y="127.50">core::..</text></g><g><title>core::ub_checks::is_aligned_and_not_null (32,866,757,516 samples, 10.26%)</title><rect x="32.6758%" y="165" width="10.2629%" height="15" fill="rgb(231,145,46)" fg:x="104643574033" fg:w="32866757516"/><text x="32.9258%" y="175.50">core::ub_checks..</text></g><g><title>core::ptr::const_ptr::&lt;impl *const T&gt;::is_null (212,693,407 samples, 0.07%)</title><rect x="42.8723%" y="149" width="0.0664%" height="15" fill="rgb(251,118,11)" fg:x="137297638142" fg:w="212693407"/><text x="43.1223%" y="159.50"></text></g><g><title>&lt;alloc::vec::Vec&lt;T,A&gt; as core::ops::deref::Deref&gt;::deref (85,616,709,533 samples, 26.73%)</title><rect x="28.0724%" y="213" width="26.7345%" height="15" fill="rgb(217,147,25)" fg:x="89901250516" fg:w="85616709533"/><text x="28.3224%" y="223.50">&lt;alloc::vec::Vec&lt;T,A&gt; as core::ops::deref::..</text></g><g><title>core::slice::raw::from_raw_parts (80,345,591,003 samples, 25.09%)</title><rect x="29.7183%" y="197" width="25.0885%" height="15" fill="rgb(247,81,37)" fg:x="95172369046" fg:w="80345591003"/><text x="29.9683%" y="207.50">core::slice::raw::from_raw_parts</text></g><g><title>core::slice::raw::from_raw_parts::precondition_check (79,755,471,633 samples, 24.90%)</title><rect x="29.9026%" y="181" width="24.9043%" height="15" fill="rgb(209,12,38)" fg:x="95762488416" fg:w="79755471633"/><text x="30.1526%" y="191.50">core::slice::raw::from_raw_parts::precon..</text></g><g><title>core::ub_checks::is_valid_allocation_size (38,007,628,500 samples, 11.87%)</title><rect x="42.9387%" y="165" width="11.8682%" height="15" fill="rgb(227,1,9)" fg:x="137510331549" fg:w="38007628500"/><text x="43.1887%" y="175.50">core::ub_checks::i..</text></g><g><title>&lt;alloc::vec::Vec&lt;T,A&gt; as core::ops::index::Index&lt;I&gt;&gt;::index (92,099,074,221 samples, 28.76%)</title><rect x="27.4362%" y="229" width="28.7587%" height="15" fill="rgb(248,47,43)" fg:x="87863861193" fg:w="92099074221"/><text x="27.6862%" y="239.50">&lt;alloc::vec::Vec&lt;T,A&gt; as core::ops::index::Ind..</text></g><g><title>core::slice::index::&lt;impl core::ops::index::Index&lt;I&gt; for [T]&gt;::index (4,444,975,365 samples, 1.39%)</title><rect x="54.8069%" y="213" width="1.3880%" height="15" fill="rgb(221,10,30)" fg:x="175517960049" fg:w="4444975365"/><text x="55.0569%" y="223.50"></text></g><g><title>&lt;usize as core::slice::index::SliceIndex&lt;[T]&gt;&gt;::index (3,235,208,407 samples, 1.01%)</title><rect x="55.1846%" y="197" width="1.0102%" height="15" fill="rgb(210,229,1)" fg:x="176727727007" fg:w="3235208407"/><text x="55.4346%" y="207.50"></text></g><g><title>alloc::vec::Vec&lt;T,A&gt;::as_mut_ptr (225,255,657 samples, 0.07%)</title><rect x="56.3254%" y="197" width="0.0703%" height="15" fill="rgb(222,148,37)" fg:x="180381086569" fg:w="225255657"/><text x="56.5754%" y="207.50"></text></g><g><title>alloc::raw_vec::RawVec&lt;T,A&gt;::ptr (225,255,657 samples, 0.07%)</title><rect x="56.3254%" y="181" width="0.0703%" height="15" fill="rgb(234,67,33)" fg:x="180381086569" fg:w="225255657"/><text x="56.5754%" y="191.50"></text></g><g><title>core::fmt::Arguments::new_const (1,971,297,128 samples, 0.62%)</title><rect x="57.7903%" y="133" width="0.6156%" height="15" fill="rgb(247,98,35)" fg:x="185072343144" fg:w="1971297128"/><text x="58.0403%" y="143.50"></text></g><g><title>core::ptr::const_ptr::&lt;impl *const T&gt;::is_aligned_to (6,234,345,388 samples, 1.95%)</title><rect x="57.2140%" y="149" width="1.9467%" height="15" fill="rgb(247,138,52)" fg:x="183226831088" fg:w="6234345388"/><text x="57.4640%" y="159.50">c..</text></g><g><title>core::num::&lt;impl usize&gt;::is_power_of_two (2,417,536,204 samples, 0.75%)</title><rect x="58.4059%" y="133" width="0.7549%" height="15" fill="rgb(213,79,30)" fg:x="187043640272" fg:w="2417536204"/><text x="58.6559%" y="143.50"></text></g><g><title>core::num::&lt;impl usize&gt;::count_ones (2,417,536,204 samples, 0.75%)</title><rect x="58.4059%" y="117" width="0.7549%" height="15" fill="rgb(246,177,23)" fg:x="187043640272" fg:w="2417536204"/><text x="58.6559%" y="127.50"></text></g><g><title>core::ub_checks::is_aligned_and_not_null (6,624,189,189 samples, 2.07%)</title><rect x="57.0936%" y="165" width="2.0685%" height="15" fill="rgb(230,62,27)" fg:x="182840989908" fg:w="6624189189"/><text x="57.3436%" y="175.50">c..</text></g><g><title>&lt;alloc::vec::Vec&lt;T,A&gt; as core::ops::deref::DerefMut&gt;::deref_mut (15,359,466,347 samples, 4.80%)</title><rect x="56.2551%" y="213" width="4.7961%" height="15" fill="rgb(216,154,8)" fg:x="180156007905" fg:w="15359466347"/><text x="56.5051%" y="223.50">&lt;alloc..</text></g><g><title>core::slice::raw::from_raw_parts_mut (14,909,132,026 samples, 4.66%)</title><rect x="56.3958%" y="197" width="4.6555%" height="15" fill="rgb(244,35,45)" fg:x="180606342226" fg:w="14909132026"/><text x="56.6458%" y="207.50">core:..</text></g><g><title>core::slice::raw::from_raw_parts_mut::precondition_check (14,909,132,026 samples, 4.66%)</title><rect x="56.3958%" y="181" width="4.6555%" height="15" fill="rgb(251,115,12)" fg:x="180606342226" fg:w="14909132026"/><text x="56.6458%" y="191.50">core:..</text></g><g><title>core::ub_checks::is_valid_allocation_size (6,050,295,155 samples, 1.89%)</title><rect x="59.1620%" y="165" width="1.8893%" height="15" fill="rgb(240,54,50)" fg:x="189465179097" fg:w="6050295155"/><text x="59.4120%" y="175.50">c..</text></g><g><title>&lt;alloc::vec::Vec&lt;T,A&gt; as core::ops::index::IndexMut&lt;I&gt;&gt;::index_mut (16,203,617,527 samples, 5.06%)</title><rect x="56.1949%" y="229" width="5.0597%" height="15" fill="rgb(233,84,52)" fg:x="179962935414" fg:w="16203617527"/><text x="56.4449%" y="239.50">&lt;alloc..</text></g><g><title>core::slice::index::&lt;impl core::ops::index::IndexMut&lt;I&gt; for [T]&gt;::index_mut (651,078,689 samples, 0.20%)</title><rect x="61.0513%" y="213" width="0.2033%" height="15" fill="rgb(207,117,47)" fg:x="195515474252" fg:w="651078689"/><text x="61.3013%" y="223.50"></text></g><g><title>&lt;usize as core::slice::index::SliceIndex&lt;[T]&gt;&gt;::index_mut (422,183,082 samples, 0.13%)</title><rect x="61.1227%" y="197" width="0.1318%" height="15" fill="rgb(249,43,39)" fg:x="195744369859" fg:w="422183082"/><text x="61.3727%" y="207.50"></text></g><g><title>&lt;core::option::Option&lt;T&gt; as core::clone::Clone&gt;::clone (3,755,763,399 samples, 1.17%)</title><rect x="61.2546%" y="229" width="1.1728%" height="15" fill="rgb(209,38,44)" fg:x="196166552941" fg:w="3755763399"/><text x="61.5046%" y="239.50"></text></g><g><title>&lt;ruston::vm::Value as core::clone::Clone&gt;::clone (1,313,556,788 samples, 0.41%)</title><rect x="62.0172%" y="213" width="0.4102%" height="15" fill="rgb(236,212,23)" fg:x="198608759552" fg:w="1313556788"/><text x="62.2672%" y="223.50"></text></g><g><title>&lt;ruston::vm::Value as core::clone::Clone&gt;::clone (549,865,453 samples, 0.17%)</title><rect x="62.4273%" y="229" width="0.1717%" height="15" fill="rgb(242,79,21)" fg:x="199922316340" fg:w="549865453"/><text x="62.6773%" y="239.50"></text></g><g><title>&lt;ruston::vm::Value as core::cmp::PartialEq&gt;::eq (2,540,214,299 samples, 0.79%)</title><rect x="62.5990%" y="229" width="0.7932%" height="15" fill="rgb(211,96,35)" fg:x="200472181793" fg:w="2540214299"/><text x="62.8490%" y="239.50"></text></g><g><title>core::cmp::impls::&lt;impl core::cmp::PartialEq&lt;&amp;B&gt; for &amp;A&gt;::eq (875,880,718 samples, 0.27%)</title><rect x="63.1187%" y="213" width="0.2735%" height="15" fill="rgb(253,215,40)" fg:x="202136515374" fg:w="875880718"/><text x="63.3687%" y="223.50"></text></g><g><title>core::cmp::impls::&lt;impl core::cmp::PartialEq for i64&gt;::eq (213,196,762 samples, 0.07%)</title><rect x="63.3257%" y="197" width="0.0666%" height="15" fill="rgb(211,81,21)" fg:x="202799199330" fg:w="213196762"/><text x="63.5757%" y="207.50"></text></g><g><title>&lt;ruston::vm::Value as core::ops::arith::Add&gt;::add (2,881,118,286 samples, 0.90%)</title><rect x="63.3922%" y="229" width="0.8997%" height="15" fill="rgb(208,190,38)" fg:x="203012396092" fg:w="2881118286"/><text x="63.6422%" y="239.50"></text></g><g><title>core::ptr::drop_in_place&lt;(ruston::vm::Value,ruston::vm::Value)&gt; (1,723,399,935 samples, 0.54%)</title><rect x="63.7537%" y="213" width="0.5381%" height="15" fill="rgb(235,213,38)" fg:x="204170114443" fg:w="1723399935"/><text x="64.0037%" y="223.50"></text></g><g><title>core::ptr::drop_in_place&lt;ruston::vm::Value&gt; (759,970,901 samples, 0.24%)</title><rect x="64.0546%" y="197" width="0.2373%" height="15" fill="rgb(237,122,38)" fg:x="205133543477" fg:w="759970901"/><text x="64.3046%" y="207.50"></text></g><g><title>&lt;ruston::vm::Value as core::ops::arith::Sub&lt;i64&gt;&gt;::sub (1,076,415,625 samples, 0.34%)</title><rect x="64.2919%" y="229" width="0.3361%" height="15" fill="rgb(244,218,35)" fg:x="205893514378" fg:w="1076415625"/><text x="64.5419%" y="239.50"></text></g><g><title>core::ptr::drop_in_place&lt;ruston::vm::Value&gt; (228,755,086 samples, 0.07%)</title><rect x="64.5566%" y="213" width="0.0714%" height="15" fill="rgb(240,68,47)" fg:x="206741174917" fg:w="228755086"/><text x="64.8066%" y="223.50"></text></g><g><title>alloc::vec::Vec&lt;T,A&gt;::len (365,671,715 samples, 0.11%)</title><rect x="64.6293%" y="229" width="0.1142%" height="15" fill="rgb(210,16,53)" fg:x="206973951154" fg:w="365671715"/><text x="64.8793%" y="239.50"></text></g><g><title>alloc::vec::Vec&lt;T,A&gt;::as_ptr (1,109,931,159 samples, 0.35%)</title><rect x="66.8505%" y="213" width="0.3466%" height="15" fill="rgb(235,124,12)" fg:x="214087451890" fg:w="1109931159"/><text x="67.1005%" y="223.50"></text></g><g><title>alloc::raw_vec::RawVec&lt;T,A&gt;::ptr (1,109,931,159 samples, 0.35%)</title><rect x="66.8505%" y="197" width="0.3466%" height="15" fill="rgb(224,169,11)" fg:x="214087451890" fg:w="1109931159"/><text x="67.1005%" y="207.50"></text></g><g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::ptr (1,109,931,159 samples, 0.35%)</title><rect x="66.8505%" y="181" width="0.3466%" height="15" fill="rgb(250,166,2)" fg:x="214087451890" fg:w="1109931159"/><text x="67.1005%" y="191.50"></text></g><g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::non_null (1,109,931,159 samples, 0.35%)</title><rect x="66.8505%" y="165" width="0.3466%" height="15" fill="rgb(242,216,29)" fg:x="214087451890" fg:w="1109931159"/><text x="67.1005%" y="175.50"></text></g><g><title>core::ptr::unique::Unique&lt;T&gt;::cast (1,109,931,159 samples, 0.35%)</title><rect x="66.8505%" y="149" width="0.3466%" height="15" fill="rgb(230,116,27)" fg:x="214087451890" fg:w="1109931159"/><text x="67.1005%" y="159.50"></text></g><g><title>core::ptr::non_null::NonNull&lt;T&gt;::cast (1,109,931,159 samples, 0.35%)</title><rect x="66.8505%" y="133" width="0.3466%" height="15" fill="rgb(228,99,48)" fg:x="214087451890" fg:w="1109931159"/><text x="67.1005%" y="143.50"></text></g><g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::capacity (275,328,071 samples, 0.09%)</title><rect x="67.2854%" y="181" width="0.0860%" height="15" fill="rgb(253,11,6)" fg:x="215480177067" fg:w="275328071"/><text x="67.5354%" y="191.50"></text></g><g><title>alloc::vec::Vec&lt;T,A&gt;::capacity (609,187,055 samples, 0.19%)</title><rect x="67.1971%" y="213" width="0.1902%" height="15" fill="rgb(247,143,39)" fg:x="215197383049" fg:w="609187055"/><text x="67.4471%" y="223.50"></text></g><g><title>alloc::raw_vec::RawVec&lt;T,A&gt;::capacity (477,865,782 samples, 0.15%)</title><rect x="67.2381%" y="197" width="0.1492%" height="15" fill="rgb(236,97,10)" fg:x="215328704322" fg:w="477865782"/><text x="67.4881%" y="207.50"></text></g><g><title>core::mem::size_of (51,064,966 samples, 0.02%)</title><rect x="67.3714%" y="181" width="0.0159%" height="15" fill="rgb(233,208,19)" fg:x="215755505138" fg:w="51064966"/><text x="67.6214%" y="191.50"></text></g><g><title>core::hint::assert_unchecked (44,044,239,487 samples, 13.75%)</title><rect x="67.3873%" y="213" width="13.7532%" height="15" fill="rgb(216,164,2)" fg:x="215806570104" fg:w="44044239487"/><text x="67.6373%" y="223.50">core::hint::assert_un..</text></g><g><title>core::hint::assert_unchecked::precondition_check (41,091,312,912 samples, 12.83%)</title><rect x="68.3094%" y="197" width="12.8311%" height="15" fill="rgb(220,129,5)" fg:x="218759496679" fg:w="41091312912"/><text x="68.5594%" y="207.50">core::hint::assert_..</text></g><g><title>alloc::vec::Vec&lt;T,A&gt;::pop (53,604,697,657 samples, 16.74%)</title><rect x="64.7434%" y="229" width="16.7385%" height="15" fill="rgb(242,17,10)" fg:x="207339622869" fg:w="53604697657"/><text x="64.9934%" y="239.50">alloc::vec::Vec&lt;T,A&gt;::pop</text></g><g><title>core::ptr::read (1,093,510,935 samples, 0.34%)</title><rect x="81.1405%" y="213" width="0.3415%" height="15" fill="rgb(242,107,0)" fg:x="259850809591" fg:w="1093510935"/><text x="81.3905%" y="223.50"></text></g><g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::capacity (4,537,626,969 samples, 1.42%)</title><rect x="84.6231%" y="197" width="1.4169%" height="15" fill="rgb(251,28,31)" fg:x="271003879197" fg:w="4537626969"/><text x="84.8731%" y="207.50"></text></g><g><title>alloc::raw_vec::RawVec&lt;T,A&gt;::capacity (5,433,498,540 samples, 1.70%)</title><rect x="84.4073%" y="213" width="1.6967%" height="15" fill="rgb(233,223,10)" fg:x="270312852786" fg:w="5433498540"/><text x="84.6573%" y="223.50"></text></g><g><title>core::mem::size_of (204,845,160 samples, 0.06%)</title><rect x="86.0400%" y="197" width="0.0640%" height="15" fill="rgb(215,21,27)" fg:x="275541506166" fg:w="204845160"/><text x="86.2900%" y="207.50"></text></g><g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::non_null (811,922,183 samples, 0.25%)</title><rect x="86.1040%" y="165" width="0.2535%" height="15" fill="rgb(232,23,21)" fg:x="275746351326" fg:w="811922183"/><text x="86.3540%" y="175.50"></text></g><g><title>core::ptr::unique::Unique&lt;T&gt;::cast (180,829,639 samples, 0.06%)</title><rect x="86.3011%" y="149" width="0.0565%" height="15" fill="rgb(244,5,23)" fg:x="276377443870" fg:w="180829639"/><text x="86.5511%" y="159.50"></text></g><g><title>core::ptr::non_null::NonNull&lt;T&gt;::cast (180,829,639 samples, 0.06%)</title><rect x="86.3011%" y="133" width="0.0565%" height="15" fill="rgb(226,81,46)" fg:x="276377443870" fg:w="180829639"/><text x="86.5511%" y="143.50"></text></g><g><title>alloc::vec::Vec&lt;T,A&gt;::as_mut_ptr (823,985,748 samples, 0.26%)</title><rect x="86.1040%" y="213" width="0.2573%" height="15" fill="rgb(247,70,30)" fg:x="275746351326" fg:w="823985748"/><text x="86.3540%" y="223.50"></text></g><g><title>alloc::raw_vec::RawVec&lt;T,A&gt;::ptr (823,985,748 samples, 0.26%)</title><rect x="86.1040%" y="197" width="0.2573%" height="15" fill="rgb(212,68,19)" fg:x="275746351326" fg:w="823985748"/><text x="86.3540%" y="207.50"></text></g><g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::ptr (823,985,748 samples, 0.26%)</title><rect x="86.1040%" y="181" width="0.2573%" height="15" fill="rgb(240,187,13)" fg:x="275746351326" fg:w="823985748"/><text x="86.3540%" y="191.50"></text></g><g><title>core::ptr::mut_ptr::&lt;impl *mut T&gt;::add (193,020,748 samples, 0.06%)</title><rect x="86.3613%" y="213" width="0.0603%" height="15" fill="rgb(223,113,26)" fg:x="276570337074" fg:w="193020748"/><text x="86.6113%" y="223.50"></text></g><g><title>alloc::vec::Vec&lt;T,A&gt;::push (23,593,808,386 samples, 7.37%)</title><rect x="81.4819%" y="229" width="7.3674%" height="15" fill="rgb(206,192,2)" fg:x="260944320526" fg:w="23593808386"/><text x="81.7319%" y="239.50">alloc::vec..</text></g><g><title>core::ptr::write (7,774,771,090 samples, 2.43%)</title><rect x="86.4216%" y="213" width="2.4277%" height="15" fill="rgb(241,108,4)" fg:x="276763357822" fg:w="7774771090"/><text x="86.6716%" y="223.50">co..</text></g><g><title>core::cmp::PartialOrd::le (10,360,861,528 samples, 3.24%)</title><rect x="88.8493%" y="229" width="3.2353%" height="15" fill="rgb(247,173,49)" fg:x="284538128912" fg:w="10360861528"/><text x="89.0993%" y="239.50">cor..</text></g><g><title>&lt;ruston::vm::Value as core::cmp::PartialOrd&gt;::partial_cmp (3,582,049,902 samples, 1.12%)</title><rect x="90.9660%" y="213" width="1.1185%" height="15" fill="rgb(224,114,35)" fg:x="291316940538" fg:w="3582049902"/><text x="91.2160%" y="223.50"></text></g><g><title>core::cmp::impls::&lt;impl core::cmp::PartialOrd for i64&gt;::partial_cmp (2,979,408,077 samples, 0.93%)</title><rect x="91.1542%" y="197" width="0.9303%" height="15" fill="rgb(245,159,27)" fg:x="291919582363" fg:w="2979408077"/><text x="91.4042%" y="207.50"></text></g><g><title>core::option::Option&lt;T&gt;::expect (665,669,078 samples, 0.21%)</title><rect x="92.0846%" y="229" width="0.2079%" height="15" fill="rgb(245,172,44)" fg:x="294898990440" fg:w="665669078"/><text x="92.3346%" y="239.50"></text></g><g><title>core::option::Option&lt;T&gt;::unwrap (16,272,178,224 samples, 5.08%)</title><rect x="92.2924%" y="229" width="5.0811%" height="15" fill="rgb(236,23,11)" fg:x="295564659518" fg:w="16272178224"/><text x="92.5424%" y="239.50">core::..</text></g><g><title>core::option::Option&lt;T&gt;::unwrap_or_else (907,077,451 samples, 0.28%)</title><rect x="97.3735%" y="229" width="0.2832%" height="15" fill="rgb(205,117,38)" fg:x="311836837742" fg:w="907077451"/><text x="97.6235%" y="239.50"></text></g><g><title>core::ptr::drop_in_place&lt;core::option::Option&lt;ruston::vm::Value&gt;&gt; (630,982,143 samples, 0.20%)</title><rect x="97.6568%" y="229" width="0.1970%" height="15" fill="rgb(237,72,25)" fg:x="312743915193" fg:w="630982143"/><text x="97.9068%" y="239.50"></text></g><g><title>core::ptr::drop_in_place&lt;ruston::vm::Value&gt; (201,115,286 samples, 0.06%)</title><rect x="97.7910%" y="213" width="0.0628%" height="15" fill="rgb(244,70,9)" fg:x="313173782050" fg:w="201115286"/><text x="98.0410%" y="223.50"></text></g><g><title>core::ptr::drop_in_place&lt;ruston::vm::Value&gt; (1,022,087,704 samples, 0.32%)</title><rect x="97.8538%" y="229" width="0.3192%" height="15" fill="rgb(217,125,39)" fg:x="313374897336" fg:w="1022087704"/><text x="98.1038%" y="239.50"></text></g><g><title>&lt;usize as core::slice::index::SliceIndex&lt;[T]&gt;&gt;::get_unchecked::precondition_check (839,977,741 samples, 0.26%)</title><rect x="99.2783%" y="197" width="0.2623%" height="15" fill="rgb(235,36,10)" fg:x="317936764668" fg:w="839977741"/><text x="99.5283%" y="207.50"></text></g><g><title>core::slice::&lt;impl [T]&gt;::get_unchecked (4,576,806,368 samples, 1.43%)</title><rect x="98.1730%" y="229" width="1.4291%" height="15" fill="rgb(251,123,47)" fg:x="314396985040" fg:w="4576806368"/><text x="98.4230%" y="239.50"></text></g><g><title>&lt;usize as core::slice::index::SliceIndex&lt;[T]&gt;&gt;::get_unchecked (3,435,267,500 samples, 1.07%)</title><rect x="98.5294%" y="213" width="1.0727%" height="15" fill="rgb(221,13,13)" fg:x="315538523908" fg:w="3435267500"/><text x="98.7794%" y="223.50"></text></g><g><title>core::slice::index::get_noubcheck (193,029,638 samples, 0.06%)</title><rect x="99.5418%" y="197" width="0.0603%" height="15" fill="rgb(238,131,9)" fg:x="318780761770" fg:w="193029638"/><text x="99.7918%" y="207.50"></text></g><g><title>&lt;usize as core::slice::index::SliceIndex&lt;[T]&gt;&gt;::get_unchecked_mut::precondition_check (212,943,794 samples, 0.07%)</title><rect x="99.8745%" y="197" width="0.0665%" height="15" fill="rgb(211,50,8)" fg:x="319846174341" fg:w="212943794"/><text x="100.1245%" y="207.50"></text></g><g><title>all (320,248,055,487 samples, 100%)</title><rect x="0.0000%" y="293" width="100.0000%" height="15" fill="rgb(245,182,24)" fg:x="0" fg:w="320248055487"/><text x="0.2500%" y="303.50"></text></g><g><title>ruston (320,066,749,384 samples, 99.94%)</title><rect x="0.0566%" y="277" width="99.9434%" height="15" fill="rgb(242,14,37)" fg:x="181306103" fg:w="320066749384"/><text x="0.3066%" y="287.50">ruston</text></g><g><title>ruston::main (320,066,073,047 samples, 99.94%)</title><rect x="0.0568%" y="261" width="99.9432%" height="15" fill="rgb(246,228,12)" fg:x="181982440" fg:w="320066073047"/><text x="0.3068%" y="271.50">ruston::main</text></g><g><title>ruston::vm::VM::run (320,058,009,412 samples, 99.94%)</title><rect x="0.0593%" y="245" width="99.9407%" height="15" fill="rgb(213,55,15)" fg:x="190046075" fg:w="320058009412"/><text x="0.3093%" y="255.50">ruston::vm::VM::run</text></g><g><title>core::slice::&lt;impl [T]&gt;::get_unchecked_mut (1,274,264,079 samples, 0.40%)</title><rect x="99.6021%" y="229" width="0.3979%" height="15" fill="rgb(209,9,3)" fg:x="318973791408" fg:w="1274264079"/><text x="99.8521%" y="239.50"></text></g><g><title>&lt;usize as core::slice::index::SliceIndex&lt;[T]&gt;&gt;::get_unchecked_mut (839,936,826 samples, 0.26%)</title><rect x="99.7377%" y="213" width="0.2623%" height="15" fill="rgb(230,59,30)" fg:x="319408118661" fg:w="839936826"/><text x="99.9877%" y="223.50"></text></g><g><title>core::ptr::mut_ptr::&lt;impl *mut [T]&gt;::len (188,937,352 samples, 0.06%)</title><rect x="99.9410%" y="197" width="0.0590%" height="15" fill="rgb(209,121,21)" fg:x="320059118135" fg:w="188937352"/><text x="100.1910%" y="207.50"></text></g></svg></svg>

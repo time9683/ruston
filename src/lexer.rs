@@ -1,11 +1,15 @@
-use std::fmt:: Display;
-use std::str::Chars;
+use std::fmt::Display;
 use std::iter::Peekable;
-#[derive(Debug, PartialEq,Clone)]
+use std::str::Chars;
+#[derive(Debug, PartialEq, Clone)]
 pub enum Number {
     Float(f32),
     Integer(i32),
 }
+
+
+
+
 
 
 impl Display for Number {
@@ -34,21 +38,21 @@ impl Ord for Number {
             (Number::Integer(_), Number::Float(_)) => std::cmp::Ordering::Less,
         }
     }
-    
+
     fn max(self, other: Self) -> Self
     where
         Self: Sized,
     {
         std::cmp::max_by(self, other, Ord::cmp)
     }
-    
+
     fn min(self, other: Self) -> Self
     where
         Self: Sized,
     {
         std::cmp::min_by(self, other, Ord::cmp)
     }
-    
+
     fn clamp(self, min: Self, max: Self) -> Self
     where
         Self: Sized,
@@ -66,7 +70,7 @@ impl Ord for Number {
 }
 
 // tokens
-#[derive(Debug, PartialEq, PartialOrd, Eq, Ord,Clone)]
+#[derive(Debug, PartialEq, PartialOrd, Eq, Ord, Clone)]
 pub enum Token {
     Function,
     If,
@@ -80,7 +84,7 @@ pub enum Token {
     Let,
     Const,
     Return,
-    Operator(String),          // +, -, *, /, %, **
+    Operator(String),        // +, -, *, /, %, **
     LogicalOperator(String), // &&, ||, !, ==, !=, <, >, <=, >=
     Equal,
     // CompoundEqual(String), // +=, -=, *=, /=, %=
@@ -95,20 +99,19 @@ pub enum Token {
     Colon,        // :
     Dot,          // .
     Eof,
-    TypeInt, // datatype
+    TypeInt,    // datatype
     TypeString, // datatype
-    TypeFloat, // datatype
-    TypeBool, // datatype
-    True ,
+    TypeFloat,  // datatype
+    TypeBool,   // datatype
+    True,
     False,
     ArrowType, // ->
     Range,
     RangeInclusive,
-    While
+    While,
 }
 
-
-impl  Display for Token {
+impl Display for Token {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Token::Range => write!(f, ".."),
@@ -151,9 +154,6 @@ impl  Display for Token {
     }
 }
 
-
-
-
 #[derive(Debug)]
 pub struct LexerState {
     current: usize,
@@ -162,13 +162,6 @@ pub struct LexerState {
     lookahead: Option<Token>,
     current_char: Option<char>,
 }
-
-
-
-
-
-
-
 
 #[derive(Debug, Clone)]
 pub struct Lexer<'a> {
@@ -180,7 +173,6 @@ pub struct Lexer<'a> {
     current_char: Option<char>,
     // peekable
     iter_char: Peekable<Chars<'a>>,
-
 }
 
 impl<'a> Lexer<'a> {
@@ -220,8 +212,6 @@ impl<'a> Lexer<'a> {
         self.iter_char = self.source[self.current..].chars().peekable();
     }
 
-
-
     fn advance(&mut self) -> Option<char> {
         self.current += 1;
         self.col += 1;
@@ -250,20 +240,20 @@ impl<'a> Lexer<'a> {
 
         while let Some(c) = self.current_char {
             if c.is_ascii_digit() {
-            number.push(c);
-            self.advance();
+                number.push(c);
+                self.advance();
             } else if c == '.' {
-            if is_float {
-                break; // second dot found, stop parsing
-            }
-            if self.peek() == Some('.') {
-                break; // it's a range, not a float
-            }
-            is_float = true;
-            number.push(c);
-            self.advance();
+                if is_float {
+                    break; // second dot found, stop parsing
+                }
+                if self.peek() == Some('.') {
+                    break; // it's a range, not a float
+                }
+                is_float = true;
+                number.push(c);
+                self.advance();
             } else {
-            break;
+                break;
             }
         }
 
@@ -468,7 +458,10 @@ impl<'a> Lexer<'a> {
                     ('&' | '|' | '!' | '=', _) => {
                         self.advance();
                         match (c, self.current_char) {
-                            ('&', Some('&')) | ('|', Some('|')) | ('=', Some('=')) | ('!', Some('=')) => {
+                            ('&', Some('&'))
+                            | ('|', Some('|'))
+                            | ('=', Some('='))
+                            | ('!', Some('=')) => {
                                 let c2 = self.current_char.unwrap();
                                 self.advance();
                                 return Token::LogicalOperator(format!("{}{}", c, c2));
@@ -531,4 +524,3 @@ impl<'a> Lexer<'a> {
         next_token
     }
 }
-

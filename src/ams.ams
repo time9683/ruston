@@ -1,0 +1,5 @@
+extern printf
+
+global _start:
+  mov x, "hola mundo"
+  call printf(x)

@@ -1,45 +1,65 @@
 use std::collections::HashMap;
 use std::ops::{Add, Mul, Neg, Not, Sub};
+use std::process::exit;
 #[derive(Clone, Debug, PartialEq)]
-enum Instruction {
+enum InstructionKind {
     Add,
     Sub,
     Mul,
-    Push(i64),
-    PushStr(String),
+    Push { value: i64 },
+    PushStr { value: String },
     Pop,
     Pow,
-    Call(String),
-    LoadGlobal(String),
-    StoreGlobal(String),
+    Call { index: usize },
+    LoadGlobal { index: usize },
+    StoreGlobal { index: usize },
     Gt,
     Lt,
     Le,
     Ge,
     Eq,
     Neq,
-    JumpIfFalse(usize),
-    Jump(usize),
+    JumpIfFalse { index: usize },
+    Jump { index: usize },
     And,
     Or,
     Neg,
     Not,
-    DefFn(String),
+    DefFn { index: usize },
     Ret,
-    Retl(String),
+    Retl { index: usize },
     FnEnd,
-    AddConst(i64),
-    SubConst(i64),
-    LeConst(i64),
-    NewArray(i64),
+    AddConst { value: i64 },
+    SubConst { value: i64 },
+    LeConst { value: i64 },
+    EqConst { value: i64 },
+    NewArray { size: i64 },
     NewRange,
     LoadIndex,
     StoreIndex,
     NewTuple,
     Repeat,
-    StoreGlobalDup(String),
-    NeqConst(i64),
+    StoreGlobalDup { index: usize },
+    NeqConst { value: i64 },
+    Eof
 }
+
+struct Instruction {
+    kind: InstructionKind,
+    bytecode: usize,
+}
+
+
+impl Instruction {
+    fn new(kind: InstructionKind, bytecode: usize) -> Instruction {
+        Instruction { kind, bytecode }
+    }
+
+    fn opcode(&self) -> usize {
+        self.bytecode
+    }
+}
+
 
 type MutableArray = Vec<Value>;
 type MutableTuple = HashMap<i64, Value>;
@@ -66,6 +86,15 @@ struct Memory {
 }
 
 impl Memory {
+
+    fn new(capacity: usize) -> Memory {
+        Memory {
+            memory: HashMap::with_capacity(capacity),
+            generate: 0,
+        }
+    }
+
+
     fn insert(&mut self, value: ValInMemory) -> Value {
         let key = self.generate_key();
         self.memory.insert(
@@ -100,7 +129,14 @@ impl Memory {
     }
 }
 
+
+
+
+
+
 impl Value {
+    // inline
+    #[inline]
     fn pow(&self, other: &Value) -> Value {
         match self {
             Value::Integer(a) => match other {
@@ -110,11 +146,17 @@ impl Value {
             _ => panic!("Invalid operation"),
         }
     }
+
+
+
+
+
 }
 
 impl Add for Value {
     type Output = Value;
 
+    
     fn add(self, other: Value) -> Value {
         match (self,other){
                  (Value::Integer(a), Value::Integer(b)) => Value::Integer(a + b),
@@ -292,18 +334,22 @@ impl Value {
     }
 }
 
+// a array that content varibles values, don't use hashmap
+type VariableStack  =  Vec<Option<Value>>;
+
 pub struct VM {
     stack: Vec<Value>,
     stack_call: [usize; 256],
-    stack_frame: [HashMap<String, Value>; 256],
+    stack_frame: Vec<VariableStack>,
     // stack_frame: Vec<HashMap<String, Value>>,
     instructions: Vec<Instruction>,
-    fn_table: HashMap<String, usize>,
+    fn_table: [usize; 256],
     index: usize,
     pointer_call: usize,
     pointer_frame: usize,
     memory: Memory,
-    chache_fn: (String, usize),
+    intructions_handlers: [fn(&mut Self); 39],
+    // chache_fn: (usize, usize),
 }
 
 impl Default for VM {
@@ -314,11 +360,8 @@ impl Default for VM {
 
 impl VM {
     pub fn new() -> VM {
-        // let mut stack_frame: Vec<HashMap<String, Value>>   = Vec::with_capacity(256);
-        // stack_frame.push(HashMap::with_capacity(2));
-
-        let stack_frame: [HashMap<String, Value>; 256] =
-            core::array::from_fn(|_| HashMap::with_capacity(10));
+        // let stack_frame: [VariableStack; 256] = core::array::from_fn(|_| vec![None; 256]);
+        let stack_frame:Vec<VariableStack> = vec![vec![None; 256]; 256];
 
         VM {
             stack: Vec::with_capacity(1024),
@@ -326,14 +369,51 @@ impl VM {
             stack_frame,
             instructions: Vec::with_capacity(4096),
             index: 0,
-            fn_table: HashMap::with_capacity(256),
+            fn_table: [0; 256],
             pointer_call: 0,
             pointer_frame: 0,
-            memory: Memory {
-                memory: HashMap::with_capacity(256),
-                generate: 0,
-            },
-            chache_fn: (String::new(), 0),
+            memory: Memory::new(1024),
+            // chache_fn: (0, 0),
+            intructions_handlers: [Self::handle_add,                // 0
+                Self::handle_sub,                // 1
+                Self::handle_mul,                // 2
+                Self::handle_push,               // 3
+                Self::handle_pop,                // 4
+                Self::handle_call,               // 5
+                Self::handle_pow,                // 6
+                Self::handle_load_global,        // 7
+                Self::handle_store_global,       // 8
+                Self::handle_gt,                 // 9
+                Self::handle_jump_if_false,      // 10
+                Self::handle_jump,               // 11
+                Self::handle_and,                // 12
+                Self::handle_add_const,          // 13
+                Self::handle_sub_const,          // 14
+                Self::handle_or,                 // 15
+                Self::handle_lt,                 // 16
+                Self::handle_le,                 // 17
+                Self::handle_ge,                 // 18
+                Self::handle_eq,                 // 19
+                Self::handle_neg,                // 20
+                Self::handle_not,                // 21
+                Self::handle_neq,                // 22
+                Self::handle_le_const,           // 23
+                Self::handle_push_str,           // 24
+                Self::handle_def_fn,             // 25
+                Self::handle_ret,                // 26
+                Self::handle_fn_end,             // 27
+                Self::handle_new_array,          // 28
+                Self::handle_new_range,          // 29
+                Self::handle_load_index,         // 30
+                Self::handle_store_index,        // 31
+                Self::handle_repeat,             // 32
+                Self::handle_new_tuple,          // 33
+                Self::handle_retl,               // 34
+                Self::handle_store_global_dup,   // 35
+                Self::handle_neq_const,          // 36]
+                Self::handle_eof,                // 37
+                Self::handle_eq_const          // 38
+            ],
         }
     }
 
@@ -341,104 +421,105 @@ impl VM {
         for line in source.lines() {
             let parts = line.split_whitespace().collect::<Vec<&str>>();
             match parts[0] {
-                "ADD" => self.instructions.push(Instruction::Add),
-                "SUB" => self.instructions.push(Instruction::Sub),
-                "MUL" => self.instructions.push(Instruction::Mul),
+                "ADD" => self.instructions.push(Instruction::new(InstructionKind::Add, 0)),
+                "SUB" => self.instructions.push(Instruction::new(InstructionKind::Sub, 1)),
+                "MUL" => self.instructions.push(Instruction::new(InstructionKind::Mul, 2)),
                 "PUSH" => {
                     let value = parts[1].parse::<i64>().unwrap();
-                    self.instructions.push(Instruction::Push(value));
+                    self.instructions.push(Instruction::new(InstructionKind::Push { value }, 3));
                 }
-                "POP" => self.instructions.push(Instruction::Pop),
+                "POP" => self.instructions.push(Instruction::new(InstructionKind::Pop, 4)),
                 "CALL" => {
-                    self.instructions
-                        .push(Instruction::Call(parts[1].to_string()));
+                    self.instructions.push(Instruction::new(InstructionKind::Call { index: parts[1].parse::<usize>().unwrap() }, 5));
                 }
-                "POW" => self.instructions.push(Instruction::Pow),
+                "POW" => self.instructions.push(Instruction::new(InstructionKind::Pow, 6)),
                 "LOAD_GLOBAL" => {
-                    self.instructions
-                        .push(Instruction::LoadGlobal(parts[1].to_string()));
+                    self.instructions.push(Instruction::new(InstructionKind::LoadGlobal { index: parts[1].parse::<usize>().unwrap() }, 7));
                 }
                 "STORE_GLOBAL" => {
-                    self.instructions
-                        .push(Instruction::StoreGlobal(parts[1].to_string()));
+                    self.instructions.push(Instruction::new(InstructionKind::StoreGlobal { index: parts[1].parse::<usize>().unwrap() }, 8));
                 }
-                "GT" => self.instructions.push(Instruction::Gt),
+                "GT" => self.instructions.push(Instruction::new(InstructionKind::Gt, 9)),
                 "JUMP_IF_FALSE" => {
                     let value = parts[1].parse::<usize>().unwrap();
-                    self.instructions.push(Instruction::JumpIfFalse(value - 1));
+                    self.instructions.push(Instruction::new(InstructionKind::JumpIfFalse { index: value - 1 }, 10));
                 }
                 "JUMP" => {
                     let value = parts[1].parse::<usize>().unwrap();
-                    self.instructions.push(Instruction::Jump(value - 1));
+                    self.instructions.push(Instruction::new(InstructionKind::Jump { index: value - 1 }, 11));
                 }
-                "AND" => self.instructions.push(Instruction::And),
+                "AND" => self.instructions.push(Instruction::new(InstructionKind::And, 12)),
                 "ADD_CONST" => {
                     let value = parts[1].parse::<i64>().unwrap();
-                    self.instructions.push(Instruction::AddConst(value));
+                    self.instructions.push(Instruction::new(InstructionKind::AddConst { value }, 13));
                 }
                 "SUB_CONST" => {
                     let value = parts[1].parse::<i64>().unwrap();
-                    self.instructions.push(Instruction::SubConst(value));
+                    self.instructions.push(Instruction::new(InstructionKind::SubConst { value }, 14));
                 }
-                "OR" => self.instructions.push(Instruction::Or),
-                "LT" => self.instructions.push(Instruction::Lt),
-                "LE" => self.instructions.push(Instruction::Le),
-                "GE" => self.instructions.push(Instruction::Ge),
-                "EQ" => self.instructions.push(Instruction::Eq),
-                "NEG" => self.instructions.push(Instruction::Neg),
-                "NOT" => self.instructions.push(Instruction::Not),
-                "NEQ" => self.instructions.push(Instruction::Neq),
+                "OR" => self.instructions.push(Instruction::new(InstructionKind::Or, 15)),
+                "LT" => self.instructions.push(Instruction::new(InstructionKind::Lt, 16)),
+                "LE" => self.instructions.push(Instruction::new(InstructionKind::Le, 17)),
+                "GE" => self.instructions.push(Instruction::new(InstructionKind::Ge, 18)),
+                "EQ" => self.instructions.push(Instruction::new(InstructionKind::Eq, 19)),
+                "NEG" => self.instructions.push(Instruction::new(InstructionKind::Neg, 20)),
+                "NOT" => self.instructions.push(Instruction::new(InstructionKind::Not, 21)),
+                "NEQ" => self.instructions.push(Instruction::new(InstructionKind::Neq, 22)),
                 "LE_CONST" => {
                     let value = parts[1].parse::<i64>().unwrap();
-                    self.instructions.push(Instruction::LeConst(value));
+                    self.instructions.push(Instruction::new(InstructionKind::LeConst { value }, 23));
                 }
                 "PUSH_STR" => {
                     let value = &parts[1..].join(" ");
                     let value = value.trim_matches('"').to_string();
-                    self.instructions.push(Instruction::PushStr(value));
+                    self.instructions.push(Instruction::new(InstructionKind::PushStr { value }, 24));
                 }
                 "DEFINE_FUNC" => {
-                    self.instructions
-                        .push(Instruction::DefFn(parts[1].to_string()));
+                    self.instructions.push(Instruction::new(InstructionKind::DefFn { index: parts[1].parse::<usize>().unwrap() }, 25));
                 }
-                "RET" => self.instructions.push(Instruction::Ret),
-                "END_FUNC" => self.instructions.push(Instruction::FnEnd),
+                "RET" => self.instructions.push(Instruction::new(InstructionKind::Ret, 26)),
+                "END_FUNC" => self.instructions.push(Instruction::new(InstructionKind::FnEnd, 27)),
                 "NewArray" => {
                     let value = parts[1].parse::<i64>().unwrap();
-                    self.instructions.push(Instruction::NewArray(value));
+                    self.instructions.push(Instruction::new(InstructionKind::NewArray { size: value }, 28));
                 }
                 "NewRange" => {
-                    self.instructions.push(Instruction::NewRange);
+                    self.instructions.push(Instruction::new(InstructionKind::NewRange, 29));
                 }
                 "LOAD_INDEX" => {
-                    self.instructions.push(Instruction::LoadIndex);
+                    self.instructions.push(Instruction::new(InstructionKind::LoadIndex, 30));
                 }
                 "STORE_INDEX" => {
-                    self.instructions.push(Instruction::StoreIndex);
+                    self.instructions.push(Instruction::new(InstructionKind::StoreIndex, 31));
                 }
                 "REPEAT" => {
-                    self.instructions.push(Instruction::Repeat);
+                    self.instructions.push(Instruction::new(InstructionKind::Repeat, 32));
                 }
                 "NewTuple" => {
-                    self.instructions.push(Instruction::NewTuple);
-                },
+                    self.instructions.push(Instruction::new(InstructionKind::NewTuple, 33));
+                }
                 "RETL" => {
-                    self.instructions.push(Instruction::Retl(parts[1].to_string()));
+                    self.instructions.push(Instruction::new(InstructionKind::Retl { index: parts[1].parse::<usize>().unwrap() }, 34));
                 }
                 "STORE_GLOBAL_DUP" => {
-                    self.instructions.push(Instruction::StoreGlobalDup(parts[1].to_string()));
+                    self.instructions.push(Instruction::new(InstructionKind::StoreGlobalDup { index: parts[1].parse::<usize>().unwrap() }, 35));
                 }
                 "NEQ_CONST" => {
                     let value = parts[1].parse::<i64>().unwrap();
-                    self.instructions.push(Instruction::NeqConst(value));
+                    self.instructions.push(Instruction::new(InstructionKind::NeqConst { value }, 36));
+                }
+                "EQ_CONST" => {
+                    let value = parts[1].parse::<i64>().unwrap();
+                    self.instructions.push(Instruction::new(InstructionKind::EqConst { value }, 38));
                 }
                 _ => {
-                    // dbg!(parts);
-                    panic!("Invalid instruction by");
+                    dbg!(line);
+                    panic!("Invalid instruction");
                 }
             }
         }
     }
+    
 
     pub fn read_bytecode_file(&mut self, path: &str) {
         let source = std::fs::read_to_string(path).expect("Could not read file");
@@ -454,490 +535,478 @@ impl VM {
         self.index = 0;
         self.pointer_call = 0;
         self.pointer_frame = 0;
-        // self.stack_frame.clear();
-        // self.stack_frame.push(HashMap::with_capacity(2));
-        self.fn_table.clear();
+
+        self.instructions.push(Instruction::new(InstructionKind::Eof, 37));
 
         while self.index < self.instructions.len() {
             let instruction = &self.instructions[self.index];
-            match instruction {
-                Instruction::Add => {
-                    let a = self.stack.pop().unwrap_or_else(|| panic!("Value not found in stack, index {}", self.index));
-                    let b = self.stack.pop().unwrap_or_else(|| panic!("Value not found in stack, index {}", self.index));
-                    self.stack.push(a + b);
-                }
-                Instruction::AddConst(value) => {
-                    let a = self.stack.pop().unwrap();
-                    self.stack.push(a + *value);
-                }
-                Instruction::Sub => {
-                    let a = self.stack.pop().unwrap();
-                    let b = self.stack.pop().unwrap();
-                    self.stack.push(b - a);
-                }
-                Instruction::SubConst(value) => {
-                    let a = self.stack.pop().unwrap();
-                    self.stack.push(a - *value);
-                }
-                Instruction::Mul => {
-                    let a = self.stack.pop().unwrap();
-                    let b = self.stack.pop().unwrap();
-                    self.stack.push(a * b);
-                }
-                Instruction::Push(value) => {
-                    self.stack.push(Value::Integer(*value));
-                }
-                Instruction::Pop => {
-                    self.stack.pop();
-                }
-                Instruction::Pow => {
-                    let a = self.stack.pop().unwrap();
-                    let b = self.stack.pop().unwrap();
-                    self.stack.push(a.pow(&b));
-                }
-                Instruction::Call(name) => match name.as_str() {
-                    "print" => {
-                        let string_format = self.stack.pop().unwrap();
-                        let format_str = string_format.to_string(&self.memory);
-                        let num_args = format_str.matches("{}").count();
-                        let values: Vec<Value> = self.stack.drain(self.stack.len() - num_args..).collect();
-                        let mut value_format = String::new();
-                        let mut index = 0;
-
-                        for c in format_str.chars() {
-                            if c == '}' {
-                                continue;
-                            }
-
-                            if c == '{' {
-                                let value = values
-                                    .get(index)
-                                    .unwrap_or_else(|| panic!("Value not found"));
-                                value_format.push_str(&value.to_string(&self.memory));
-                                index += 1;
-                            } else {
-                                value_format.push(c);
-                            }
-                        }
-
-                        print!("{}", value_format.replace("\\n", "\n"));
-                    }
-                    "input" => {
-                        if !self.stack.is_empty() {
-                            let value = self.stack.pop().unwrap();
-                            println!("{}", value.to_string(&self.memory));
-                        }
-                        let mut input = String::new();
-                        std::io::stdin().read_line(&mut input).unwrap();
-                        let value = input.trim().parse::<i64>().unwrap();
-                        self.stack.push(Value::Integer(value));
-                    }
-                    "len" => {
-                        let value = self.stack.pop().unwrap();
-                        if let Value::MemoryRef(key) = value {
-                            let array = self.memory.get_value(&key);
-                            match array {
-                                ValInMemory::Array(array) => {
-                                    self.stack.push(Value::Integer(array.len() as i64));
-                                }
-                                _ => panic!("Invalid len"),
-                            }
-                        } else {
-                            panic!("Invalid len")
-                        }
-                    }
-
-                    _ => {
-                        let is_tail_call =
-                            self.instructions.get(self.index + 1) == Some(&Instruction::Ret);
-
-                        
-
-
-                        let fn_instructions = match &self.chache_fn {
-                            (cache_name, index) if cache_name == name => {    
-                                *index
-                            },
-                            _ => *self.fn_table.get(name).unwrap_or_else(|| {
-                                panic!("Function {} not found", name)
-                            }),
-                            
-                        };
-
-
-
-
-                        if is_tail_call {
-                            self.index = fn_instructions;
-                        } else {
-                            self.pointer_frame += 1;
-                            // self.stack_frame.push(HashMap::with_capacity(2));
-                            // self.stack_call.push(self.index);
-                            // optimization:
-                            self.stack_call[self.pointer_call] = self.index;
-                            self.pointer_call += 1;
-                            // antes
-                            self.index = fn_instructions;
-                            self.chache_fn = (name.clone(), fn_instructions);
-                        }
-                    }
-                },
-                Instruction::LoadGlobal(name) => {
-                    // let value = self.stack_frame.last().unwrap().get(name).expect(format!("Variable {} not found", name).as_str());
-                    let value = self
-                        .stack_frame
-                        .get(self.pointer_frame)
-                        .unwrap()
-                        .get(name)
-                        .unwrap_or_else(|| panic!("Variable {} not found", name));
-
-                    self.stack.push(value.clone());
-                }
-                Instruction::StoreGlobal(name) => {
-                    let value = self.stack.pop().expect("Value not found in stack");
-                    // self.stack_frame.last_mut().unwrap().insert(name.clone(), value);
-                    self.stack_frame
-                        .get_mut(self.pointer_frame)
-                        .unwrap()
-                        .insert(name.clone(), value);
-                },
-                Instruction::Retl(name) => {
-                    let value =  self.stack_frame
-                        .get(self.pointer_frame)
-                        .unwrap()
-                        .get(name)
-                        .unwrap_or_else(|| panic!("Variable {} not found", name));
-
-                    self.stack.push(value.clone());
-
-                        if self.pointer_call > 0 {
-                            self.pointer_call -= 1;
-                            self.index = self.stack_call[self.pointer_call];
-                            self.pointer_frame -= 1;
-                        // dbg!(&self.stack_frame[self.pointer_frame]);
-                        // dbg!(&self.stack.last().unwrap());
-    
-                            // self.stack_frame.pop();
-                        }
-
-                }
-                Instruction::Gt => {
-                    let a = self.stack.pop().unwrap();
-                    let b = self.stack.pop().unwrap();
-                    self.stack.push(if b > a {
-                        Value::Integer(1)
-                    } else {
-                        Value::Integer(0)
-                    });
-                }
-                Instruction::JumpIfFalse(index) => {
-                    let value = self.stack.pop().unwrap();
-                    // dbg!(&self.stack);
-                    if value == Value::Integer(0) {
-                        self.index = *index;
-                        continue;
-                    }
-                }
-                Instruction::Jump(index) => {
-                    self.index = *index;
-                    continue;
-                }
-                Instruction::And => {
-                    let a = self.stack.pop().unwrap();
-                    let b = self.stack.pop().unwrap();
-                    self.stack
-                        .push(if a != Value::Integer(0) && b != Value::Integer(0) {
-                            Value::Integer(1)
-                        } else {
-                            Value::Integer(0)
-                        });
-                }
-                Instruction::Or => {
-                    let a = self.stack.pop().unwrap();
-                    let b = self.stack.pop().unwrap();
-                    self.stack
-                        .push(if a != Value::Integer(0) || b != Value::Integer(0) {
-                            Value::Integer(1)
-                        } else {
-                            Value::Integer(0)
-                        });
-                }
-                Instruction::Lt => {
-                    let a = self.stack.pop().unwrap();
-                    let b = self.stack.pop().unwrap();
-                    self.stack.push(if b < a {
-                        Value::Integer(1)
-                    } else {
-                        Value::Integer(0)
-                    });
-                }
-                Instruction::Le => {
-                    let a = self.stack.pop().unwrap();
-                    let b = self.stack.pop().unwrap();
-                    self.stack.push(if b <= a {
-                        Value::Integer(1)
-                    } else {
-                        Value::Integer(0)
-                    });
-                }
-                Instruction::LeConst(value) => {
-                    let a = self.stack.pop().unwrap();
-                    self.stack.push(if a <= Value::Integer(*value) {
-                        Value::Integer(1)
-                    } else {
-                        Value::Integer(0)
-                    });
-                }
-                Instruction::Ge => {
-                    let a = self.stack.pop().unwrap();
-                    let b = self.stack.pop().unwrap();
-                    self.stack.push(if b >= a {
-                        Value::Integer(1)
-                    } else {
-                        Value::Integer(0)
-                    });
-                }
-                Instruction::Eq => {
-                    let a = self.stack.pop().unwrap();
-                    let b = self.stack.pop().unwrap();
-                    self.stack.push(if b == a {
-                        Value::Integer(1)
-                    } else {
-                        Value::Integer(0)
-                    });
-                }
-                Instruction::Neq => {
-                    let a = self.stack.pop().unwrap();
-                    let b = self.stack.pop().unwrap();
-                    self.stack.push(if b != a {
-                        Value::Integer(1)
-                    } else {
-                        Value::Integer(0)
-                    });
-                }
-                Instruction::Neg => {
-                    let a = self.stack.pop().unwrap();
-                    self.stack.push(-a);
-                }
-                Instruction::Not => {
-                    let a = self.stack.pop().unwrap();
-                    // this have to invert the value
-                    self.stack.push(if a == Value::Integer(0) {
-                        Value::Integer(1)
-                    } else {
-                        Value::Integer(0)
-                    });
-                }
-                Instruction::PushStr(value) => {
-                    self.stack.push(Value::String(value.clone()));
-                }
-                Instruction::DefFn(name) => {
-                    let fn_instructions = self.index;
-                    while self.instructions[self.index] != Instruction::FnEnd {
-                        self.index += 1;
-                    }
-                    self.fn_table.insert(name.clone(), fn_instructions);
-                }
-                Instruction::Ret => {
-                    // self.index = self.stack_call.pop().unwrap();
-                    // opt
-                    // dbg!(&self.stack_frame[self.pointer_frame]);
-                    if self.pointer_call > 0 {
-                        self.pointer_call -= 1;
-                        self.index = self.stack_call[self.pointer_call];
-                        self.pointer_frame -= 1;
-                    // dbg!(&self.stack_frame[self.pointer_frame]);
-                    // dbg!(&self.stack.last().unwrap());
-
-                        // self.stack_frame.pop();
-                    }
-                    // here
-                }
-                Instruction::FnEnd => {
-                    // self.index = self.stack_call.pop().unwrap();
-                    // opt
-                    self.pointer_call -= 1;
-                    self.index = self.stack_call[self.pointer_call];
-                    // here
-                    self.pointer_frame -= 1;
-                    // self.stack_frame.pop();
-                }
-                Instruction::NewArray(size) => {
-                    let mut values = Vec::with_capacity(*size as usize);
-                    for _ in 0..*size {
-                        values.push(self.stack.pop().unwrap());
-                    }
-
-                    self.stack.push(
-                        self.memory
-                            .insert(ValInMemory::Array(values)),
-                    );
-                }
-
-                Instruction::Repeat => {
-                    let times = self.stack.pop().unwrap();
-                    let value = self.stack.pop().unwrap();
-                    match (value, times) {
-                        (Value::Integer(value), Value::Integer(times)) => {
-                            let mut values = Vec::with_capacity(times as usize);
-                            for _ in 0..times {
-                                values.push(Value::Integer(value));
-                            }
-                            self.stack.push(
-                                self.memory
-                                    .insert(ValInMemory::Array(values)),
-                            );
-                        }
-                        (Value::String(value), Value::Integer(times)) => {
-                            let mut values = Vec::with_capacity(times as usize);
-                            for _ in 0..times {
-                                values.push(Value::String(value.clone()));
-                            }
-                            self.stack.push(
-                                self.memory
-                                    .insert(ValInMemory::Array(values)),
-                            );
-                        }
-                        (Value::MemoryRef(key), Value::Integer(times)) => {
-                            let memory_value = self.memory.get_value(&key).clone();
-                            // __memory_1
-                            match memory_value {
-                                ValInMemory::Array(array) => {
-                                    let mut values =
-                                        Vec::with_capacity(times as usize * array.len());
-                                    for _ in 0..times {
-                                        let ref_memo = self.memory.insert(ValInMemory::Array(
-                                            array.clone(),
-                                        ));
-
-                                        values.push(ref_memo);
-                                    }
-                                    self.stack.push(
-                                        self.memory
-                                            .insert(ValInMemory::Array(values)),
-                                    );
-                                }
-                                // [(1,2),(1,2)]
-                                ValInMemory::Tuple(tuple) => {
-                                    // this is the values of the array
-                                    let mut values =
-                                        Vec::with_capacity(times as usize * tuple.len());
-
-                                    for _ in 0..times {
-                                            values.push(self.memory.insert(ValInMemory::Tuple(tuple.clone())));
-                                    }
-                                    self.stack.push(
-                                        self.memory
-                                            .insert(ValInMemory::Array(values)),
-                                    );
-                                }
-                            }
-                        }
-                        _ => panic!("Invalid repeat"),
-                    }
-                }
-
-                Instruction::NewRange => {
-                    let end = self.stack.pop().unwrap();
-                    let start = self.stack.pop().unwrap();
-
-                    match (start, end) {
-                        (Value::Integer(start), Value::Integer(end)) => {
-                            self.stack.push(Value::Range(start, end));
-                        }
-                        _ => panic!("Invalid range"),
-                    }
-                }
-                Instruction::LoadIndex => {
-                    let index = self.stack.pop().unwrap();
-                    let array_ref = self.stack.pop().unwrap();
-                    let index = match index {
-                        Value::Integer(index) => index,
-                        _ => panic!("Invalid index"),
-                    };
-                    match array_ref {
-                        Value::MemoryRef(key) => {
-                            let array = self.memory.get_value(&key);
-                            match array {
-                                ValInMemory::Array(array) => {
-                                    self.stack.push(array[index as usize].clone());
-                                }
-
-                                ValInMemory::Tuple(array) => {
-                                    match array.get(&index) {
-                                        Some(value) => self.stack.push(value.clone()),
-                                        None => panic!("Index not found"),
-                                    }
-                                }
-
-                            }
-                        }
-                        _ => panic!("Invalid index"),
-                    }
-                }
-                Instruction::StoreIndex => {
-                    let index = self.stack.pop().unwrap();
-                    let array_ref = self.stack.pop().unwrap();
-                    let value = self.stack.pop().unwrap();
-                    let index = match index {
-                        Value::Integer(index) => index,
-                        _ => panic!("Invalid index"),
-                    };
-
-                    match array_ref {
-                        Value::MemoryRef(key) => {
-                            let array = self.memory.get_value_mut(&key);
-                            match array {
-                                ValInMemory::Array(array) => {
-                                    array[index as usize] = value;
-                                }
-                                ValInMemory::Tuple(array) => {
-                                    array.insert(index, value);
-                                }
-
-                            }
-                        }
-                        _ => panic!("Invalid index"),
-                    }
-                }
-                Instruction::NewTuple => {
-                    let mut values = HashMap::new();
-                    while let Some(value) = self.stack.pop() {
-                        let key = self.stack.pop().unwrap();
-                        let key = match key {
-                            Value::Integer(key) => key,
-                            _ => {
-                                panic!("Invalid key");
-                            }
-                        };
-                        values.insert(key, value);
-                    }
-                    self.stack.push(
-                        self.memory
-                            .insert(ValInMemory::Tuple(values)),
-                    );
-                }
-                Instruction::StoreGlobalDup(name) => {
-                    let value = self.stack.pop().expect("Value not found in stack");
-                    self.stack.push(value.clone());
-                    self.stack_frame
-                        .get_mut(self.pointer_frame)
-                        .unwrap()
-                        .insert(name.clone(), value);
-                }
-                Instruction::NeqConst(value) => {
-                    let a = self.stack.pop().unwrap();
-                    self.stack.push(if a != Value::Integer(*value) {
-                        Value::Integer(1)
-                    } else {
-                        Value::Integer(0)
-                    });
-                }
-            }
             self.index += 1;
+            let opcode = instruction.opcode();
+            self.intructions_handlers[opcode](self);
         }
     }
+
+    fn handle_add(&mut self) {
+        let a = self.stack.pop().unwrap();
+        let b = self.stack.pop().unwrap();
+        self.stack.push(a + b);
+    }
+
+    fn handle_sub(&mut self) {
+        let a = self.stack.pop().unwrap();
+        let b = self.stack.pop().unwrap();
+        self.stack.push(b - a);
+    }
+
+    fn handle_mul(&mut self) {
+        let a = self.stack.pop().unwrap();
+        let b = self.stack.pop().unwrap();
+        self.stack.push(a * b);
+    }
+
+    fn handle_push(&mut self) {
+        if let InstructionKind::Push { value } = &self.instructions[self.index - 1].kind {
+            self.stack.push(Value::Integer(*value));
+        }
+    }
+
+    fn handle_push_str(&mut self) {
+        if let InstructionKind::PushStr { value } = &self.instructions[self.index - 1].kind {
+            self.stack.push(Value::String(value.clone()));
+        }
+    }
+
+    fn handle_pop(&mut self) {
+        self.stack.pop();
+    }
+
+    fn handle_pow(&mut self) {
+        let a = self.stack.pop().unwrap();
+        let b = self.stack.pop().unwrap();
+        self.stack.push(a.pow(&b));
+    }
+
+    fn handle_call(&mut self) {
+        if let InstructionKind::Call { index } = &self.instructions[self.index - 1].kind {
+            match index {
+                0 => {
+                    let string_format = self.stack.pop().unwrap();
+                    let format_str = string_format.to_string(&self.memory);
+                    let num_args = format_str.matches("{}").count();
+                    let values: Vec<Value> = self.stack.drain(self.stack.len() - num_args..).collect();
+                    let mut value_format = String::new();
+                    let mut index = 0;
+
+                    for c in format_str.chars() {
+                        if c == '}' {
+                            continue;
+                        }
+
+                        if c == '{' {
+                            let value = values
+                                .get(index)
+                                .unwrap_or_else(|| panic!("Value not found"));
+                            value_format.push_str(&value.to_string(&self.memory));
+                            index += 1;
+                        } else {
+                            value_format.push(c);
+                        }
+                    }
+
+                    print!("{}", value_format.replace("\\n", "\n"));
+                }
+                1 => {
+                    if !self.stack.is_empty() {
+                        let value = self.stack.pop().unwrap();
+                        println!("{}", value.to_string(&self.memory));
+                    }
+                    let mut input = String::new();
+                    std::io::stdin().read_line(&mut input).unwrap();
+                    let value = input.trim().parse::<i64>().unwrap();
+                    self.stack.push(Value::Integer(value));
+                }
+                2 => {
+                    let value = self.stack.pop().unwrap();
+                    if let Value::MemoryRef(key) = value {
+                        let array = self.memory.get_value(&key);
+                        match array {
+                            ValInMemory::Array(array) => {
+                                self.stack.push(Value::Integer(array.len() as i64));
+                            }
+                            _ => panic!("Invalid len"),
+                        }
+                    } else {
+                        panic!("Invalid len")
+                    }
+                }
+                _ => {
+                    let fn_instructions = *unsafe { self.fn_table.get_unchecked(*index) };
+                    self.pointer_frame += 1;
+                    self.stack_call[self.pointer_call] = self.index ;
+                    self.pointer_call += 1;
+                    self.index = fn_instructions;
+                }
+            }
+        }
+    }
+
+    fn handle_load_global(&mut self) {
+        if let InstructionKind::LoadGlobal { index } = &self.instructions[self.index - 1].kind {
+            let value = unsafe {
+                self.stack_frame
+                    .get_unchecked(self.pointer_frame)
+                    .get_unchecked(*index)
+            };
+            self.stack.push(value.clone().unwrap());
+        }
+    }
+
+    fn handle_store_global(&mut self) {
+        if let InstructionKind::StoreGlobal { index } = &self.instructions[self.index - 1].kind {
+            let value = self.stack.pop().expect("Value not found in stack");
+            let frame = unsafe { self.stack_frame.get_unchecked_mut(self.pointer_frame) };
+            frame[*index] = Some(value);
+        }
+    }
+
+    fn handle_gt(&mut self) {
+        let a = self.stack.pop().unwrap();
+        let b = self.stack.pop().unwrap();
+        self.stack.push(if b > a {
+            Value::Integer(1)
+        } else {
+            Value::Integer(0)
+        });
+    }
+
+    fn handle_lt(&mut self) {
+        let a = self.stack.pop().unwrap();
+        let b = self.stack.pop().unwrap();
+        self.stack.push(if b < a {
+            Value::Integer(1)
+        } else {
+            Value::Integer(0)
+        });
+    }
+
+    fn handle_le(&mut self) {
+        let a = self.stack.pop().unwrap();
+        let b = self.stack.pop().unwrap();
+        self.stack.push(if b <= a {
+            Value::Integer(1)
+        } else {
+            Value::Integer(0)
+        });
+    }
+
+    fn handle_ge(&mut self) {
+        let a = self.stack.pop().unwrap();
+        let b = self.stack.pop().unwrap();
+        self.stack.push(if b >= a {
+            Value::Integer(1)
+        } else {
+            Value::Integer(0)
+        });
+    }
+
+    fn handle_eq(&mut self) {
+        let a = self.stack.pop().unwrap();
+        let b = self.stack.pop().unwrap();
+        self.stack.push(if b == a {
+            Value::Integer(1)
+        } else {
+            Value::Integer(0)
+        });
+    }
+
+    fn handle_neq(&mut self) {
+        let a = self.stack.pop().unwrap();
+        let b = self.stack.pop().unwrap();
+        self.stack.push(if b != a {
+            Value::Integer(1)
+        } else {
+            Value::Integer(0)
+        });
+    }
+
+    fn handle_jump_if_false(&mut self) {
+        if let InstructionKind::JumpIfFalse { index } = &self.instructions[self.index - 1].kind {
+            let value = self.stack.pop().unwrap();
+            if value == Value::Integer(0) {
+                self.index = *index;
+            }
+        }
+    }
+
+    fn handle_jump(&mut self) {
+        if let InstructionKind::Jump { index } = &self.instructions[self.index - 1].kind {
+            self.index = *index;
+        }
+    }
+
+    fn handle_and(&mut self) {
+        let a = self.stack.pop().unwrap();
+        let b = self.stack.pop().unwrap();
+        self.stack.push(if a != Value::Integer(0) && b != Value::Integer(0) {
+            Value::Integer(1)
+        } else {
+            Value::Integer(0)
+        });
+    }
+
+    fn handle_or(&mut self) {
+        let a = self.stack.pop().unwrap();
+        let b = self.stack.pop().unwrap();
+        self.stack.push(if a != Value::Integer(0) || b != Value::Integer(0) {
+            Value::Integer(1)
+        } else {
+            Value::Integer(0)
+        });
+    }
+
+    fn handle_neg(&mut self) {
+        let a = self.stack.pop().unwrap();
+        self.stack.push(-a);
+    }
+
+    fn handle_not(&mut self) {
+        let a = self.stack.pop().unwrap();
+        self.stack.push(if a == Value::Integer(0) {
+            Value::Integer(1)
+        } else {
+            Value::Integer(0)
+        });
+    }
+
+    fn handle_def_fn(&mut self) {
+        if let InstructionKind::DefFn { index } = &self.instructions[self.index - 1].kind {
+            let fn_instructions = self.index;
+            while !matches!(self.instructions[self.index].kind, InstructionKind::FnEnd) { 
+                self.index += 1;
+             }
+             self.index += 1;
+            self.fn_table[*index] = fn_instructions;
+        }
+    }
+
+    fn handle_ret(&mut self) {
+        if self.pointer_call > 0 {
+            self.pointer_call -= 1;
+            self.index = self.stack_call[self.pointer_call];
+            self.pointer_frame -= 1;
+        }
+    }
+
+    fn handle_retl(&mut self) {
+        if let InstructionKind::Retl { index } = &self.instructions[self.index - 1].kind {
+            let value = unsafe {
+                self.stack_frame.get_unchecked(self.pointer_frame).get_unchecked(*index).clone()
+            };
+            self.stack.push(value.unwrap());
+            if self.pointer_call > 0 {
+                self.pointer_call -= 1;
+                self.index = self.stack_call[self.pointer_call];
+                self.pointer_frame -= 1;
+            }
+        }
+    }
+
+    fn handle_fn_end(&mut self) {
+        self.pointer_call -= 1;
+        self.index = self.stack_call[self.pointer_call];
+        self.pointer_frame -= 1;
+    }
+
+    fn handle_add_const(&mut self) {
+        if let InstructionKind::AddConst { value } = &self.instructions[self.index - 1].kind {
+            let a = self.stack.pop().unwrap();
+            self.stack.push(a + *value);
+        }
+    }
+
+    fn handle_sub_const(&mut self) {
+        if let InstructionKind::SubConst { value } = &self.instructions[self.index - 1].kind {
+            let a = self.stack.pop().unwrap();
+            self.stack.push(a - *value);
+        }
+    }
+
+    fn handle_le_const(&mut self) {
+        if let InstructionKind::LeConst { value } = &self.instructions[self.index - 1].kind {
+            let a = self.stack.pop().unwrap();
+            self.stack.push(if a <= Value::Integer(*value) {
+                Value::Integer(1)
+            } else {
+                Value::Integer(0)
+            });
+        }
+    }
+
+    fn handle_new_array(&mut self) {
+        if let InstructionKind::NewArray { size } = &self.instructions[self.index - 1].kind {
+            let mut values = Vec::with_capacity(*size as usize);
+            for _ in 0..*size {
+                values.push(self.stack.pop().unwrap());
+            }
+            self.stack.push(self.memory.insert(ValInMemory::Array(values)));
+        }
+    }
+
+    fn handle_new_range(&mut self) {
+        let end = self.stack.pop().unwrap();
+        let start = self.stack.pop().unwrap();
+        match (start, end) {
+            (Value::Integer(start), Value::Integer(end)) => {
+                self.stack.push(Value::Range(start, end));
+            }
+            _ => panic!("Invalid range"),
+        }
+    }
+
+    fn handle_load_index(&mut self) {
+        let index = self.stack.pop().unwrap();
+        let array_ref = self.stack.pop().unwrap();
+        let index = match index {
+            Value::Integer(index) => index,
+            _ => panic!("Invalid index"),
+        };
+        match array_ref {
+            Value::MemoryRef(key) => {
+                let array = self.memory.get_value(&key);
+                match array {
+                    ValInMemory::Array(array) => {
+                        self.stack.push(array[index as usize].clone());
+                    }
+                    ValInMemory::Tuple(array) => {
+                        match array.get(&index) {
+                            Some(value) => self.stack.push(value.clone()),
+                            None => panic!("Index not found"),
+                        }
+                    }
+                }
+            }
+            _ => panic!("Invalid index"),
+        }
+    }
+
+    fn handle_store_index(&mut self) {
+        let index = self.stack.pop().unwrap();
+        let array_ref = self.stack.pop().unwrap();
+        let value = self.stack.pop().unwrap();
+        let index = match index {
+            Value::Integer(index) => index,
+            _ => panic!("Invalid index"),
+        };
+        match array_ref {
+            Value::MemoryRef(key) => {
+                let array = self.memory.get_value_mut(&key);
+                match array {
+                    ValInMemory::Array(array) => {
+                        array[index as usize] = value;
+                    }
+                    ValInMemory::Tuple(array) => {
+                        array.insert(index, value);
+                    }
+                }
+            }
+            _ => panic!("Invalid index"),
+        }
+    }
+
+    fn handle_new_tuple(&mut self) {
+        let mut values = HashMap::new();
+        while let Some(value) = self.stack.pop() {
+            let key = self.stack.pop().unwrap();
+            let key = match key {
+                Value::Integer(key) => key,
+                _ => panic!("Invalid key"),
+            };
+            values.insert(key, value);
+        }
+        self.stack.push(self.memory.insert(ValInMemory::Tuple(values)));
+    }
+
+    fn handle_repeat(&mut self) {
+        let times = self.stack.pop().unwrap();
+        let value = self.stack.pop().unwrap();
+        match (value, times) {
+            (Value::Integer(value), Value::Integer(times)) => {
+                let mut values = Vec::with_capacity(times as usize);
+                for _ in 0..times {
+                    values.push(Value::Integer(value));
+                }
+                self.stack.push(self.memory.insert(ValInMemory::Array(values)));
+            }
+            (Value::String(value), Value::Integer(times)) => {
+                let mut values = Vec::with_capacity(times as usize);
+                for _ in 0..times {
+                    values.push(Value::String(value.clone()));
+                }
+                self.stack.push(self.memory.insert(ValInMemory::Array(values)));
+            }
+            (Value::MemoryRef(key), Value::Integer(times)) => {
+                let memory_value = self.memory.get_value(&key).clone();
+                match memory_value {
+                    ValInMemory::Array(array) => {
+                        let mut values = Vec::with_capacity(times as usize * array.len());
+                        for _ in 0..times {
+                            let ref_memo = self.memory.insert(ValInMemory::Array(array.clone()));
+                            values.push(ref_memo);
+                        }
+                        self.stack.push(self.memory.insert(ValInMemory::Array(values)));
+                    }
+                    ValInMemory::Tuple(tuple) => {
+                        let mut values = Vec::with_capacity(times as usize * tuple.len());
+                        for _ in 0..times {
+                            values.push(self.memory.insert(ValInMemory::Tuple(tuple.clone())));
+                        }
+                        self.stack.push(self.memory.insert(ValInMemory::Array(values)));
+                    }
+                }
+            }
+            _ => panic!("Invalid repeat"),
+        }
+    }
+
+    fn handle_store_global_dup(&mut self) {
+        if let InstructionKind::StoreGlobalDup { index } = &self.instructions[self.index - 1].kind {
+            let value = self.stack.pop().expect("Value not found in stack");
+            self.stack.push(value.clone());
+            let frame = unsafe {
+                self.stack_frame
+                .get_unchecked_mut(self.pointer_frame)
+            }; 
+            frame[*index] = Some(value);
+        }
+    }
+
+    fn handle_neq_const(&mut self) {
+        if let InstructionKind::NeqConst { value } = &self.instructions[self.index - 1].kind {
+            let a = self.stack.pop().unwrap();
+            self.stack.push(if a != Value::Integer(*value) {
+                Value::Integer(1)
+            } else {
+                Value::Integer(0)
+            });
+        }
+    }
+
+    fn handle_eq_const(&mut self) {
+        if let InstructionKind::EqConst { value } = &self.instructions[self.index - 1].kind {
+            let a = self.stack.pop().unwrap();
+            self.stack.push(if a == Value::Integer(*value) {
+                Value::Integer(1)
+            } else {
+                Value::Integer(0)
+            });
+        }
+    }
+
+    fn handle_eof(&mut self) {
+        exit(0);
+    }
 }
+
 
 impl From<String> for VM {
     fn from(path: String) -> Self {
